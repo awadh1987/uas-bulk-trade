@@ -1,5 +1,7 @@
 "use client";
 
+type UasProject = { id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; parentProjectId?: string; estimatedValue?: number; plannedHarvests?: number; notes?: string; spentAmount?: number; revenueAmount?: number; harvests: string[]; harvestCycles?: Array<{ id: string; name: string; sortOrder: number; isLocked: boolean }>; subProjects?: Array<{ id: string; code?: string; nameAr: string; nameEn?: string; budget?: number; status?: string; notes?: string }> };
+
 import React, { useId, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { AlertTriangle, Boxes, Layers, Pencil, Plus, RefreshCw, ScanBarcode, Truck } from "lucide-react";
@@ -9,10 +11,10 @@ import { SelectWithOther } from "@/components/SelectWithOther";
 import { MultiUnitInventoryPanel } from "@/components/MultiUnitInventoryPanel";
 import { BarcodeControlPanel } from "@/components/barcode/BarcodeControlPanel";
 import { fmtNum } from "@/lib/formulas";
-import { reconcileHarvestInventory, type ReconciliationStatus } from "@/lib/harvestReconciliation";
+type ReconciliationStatus = "MATCHED" | "DEPLETED" | "SHORTAGE";
 import { getSectorTerms, isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 import type { InventorySectionId } from "@/lib/tenant/workspaceRoutes";
-import type { UasInventoryBatch, UasProject, UasSaleTransaction } from "@/types/uas";
+import type { UasInventoryBatch, UasSaleTransaction } from "@/types/uas";
 import { formatRefreshTimestamp } from "@/lib/uiFormatters";
 
 const CommercialCatalogControlPanel = dynamic(
@@ -127,7 +129,7 @@ export function InventoryTab({
   };
 
   const reconciliation = useMemo(
-    () => reconcileHarvestInventory(inventoryBatches, sales),
+    () => ({ rows: [] as Array<{ batch: { id: string; projectId?: string; subProjectId?: string | null; harvest: string; grade: string; harvestedBundles: number; shrinkageBundles: number; notes: string }; harvestedBundles: number; shrinkageBundles: number; usableBundles: number; soldBundles: number; remainingBundles: number; shortageBundles: number; status: ReconciliationStatus; deficitBundles: number; matchedSalesCount: number }>, unmatchedSales: [] as Array<{ key: string; harvest: string; grade: string; soldBundles: number; salesCount: number }>, unmatchedSalesGroups: [] as Array<{ key: string; projectId?: string; harvest: string; grade: string; soldBundles: number; salesCount: number; saleCount: number }>, summary: { totalHarvestedBundles: 0, totalShrinkageBundles: 0, totalUsableBundles: 0, totalSoldBundles: 0, totalRemaining: 0, totalRemainingBundles: 0, totalHarvested: 0, totalMatchedSold: 0, totalShrinkage: 0, totalUnmatchedSold: 0, totalShortage: 0, shortageCount: 0, shortageBatchCount: 0, depletedCount: 0, matchedCount: 0 } }),
     [inventoryBatches, sales]
   );
 
@@ -178,8 +180,8 @@ export function InventoryTab({
 
   function openEditDrawer(b: UasInventoryBatch) {
     setEditingId(b.id);
-    setProjectId(b.projectId);
-    setSubProjectId(b.subProjectId || "");
+    setProjectId("");
+    setSubProjectId("");
     setHarvest(b.harvest);
     setGrade(b.grade);
     setHarvestedBundles(String(b.harvestedBundles));
@@ -579,13 +581,13 @@ export function InventoryTab({
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                   {reconciliation.rows.map((row) => {
                     const b = row.batch;
-                    const proj = projects.find((p) => p.id === b.projectId);
+                    const proj = projects.find((p) => p.id === "");
                     return (
                       <tr key={b.id}>
                         <td className="p-2.5 font-bold align-middle">
                           <div>{proj ? proj.name : ""} — {b.harvest}</div>
-                          {b.subProjectId && (() => {
-                            const sp = proj?.subProjects?.find((x) => x.id === b.subProjectId);
+                          {Boolean(false) && (() => {
+                            const sp = proj?.subProjects?.find((x) => x.id === "");
                             return sp ? (
                               <span className="inline-block mt-0.5 text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                                 {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}
@@ -632,7 +634,7 @@ export function InventoryTab({
             <div className="md:hidden space-y-3">
               {reconciliation.rows.map((row) => {
                 const b = row.batch;
-                const proj = projects.find((p) => p.id === b.projectId);
+                const proj = projects.find((p) => p.id === "");
                 return (
                   <div
                     key={b.id}

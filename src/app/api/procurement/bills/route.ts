@@ -26,7 +26,6 @@ import {
 } from "@/lib/apiHelpers";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
-import { ensureDefaultCommercialProjectTx } from "@/lib/ops/core2OpsService";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +35,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const { searchParams } = new URL(req.url);
-    const projectId = searchParams.get("projectId");
     const vendorId = searchParams.get("vendorId");
     const includeVoided = searchParams.get("includeVoided") === "true";
     const rawTake = Number(searchParams.get("limit") || searchParams.get("take") || 200);
@@ -47,7 +45,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     const bills = await prisma.vendorBill.findMany({
       where: {
-        ...(projectId && projectId !== "ALL" ? { projectId } : {}),
         ...(vendorId && vendorId !== "ALL" ? { vendorId } : {}),
         ...(includeVoided
           ? {}
@@ -55,8 +52,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       },
       include: {
         vendor: { select: { id: true, code: true, nameAr: true, nameEn: true, phone: true } },
-        project: { select: { id: true, code: true, nameAr: true, nameEn: true } },
-        subProject: { select: { id: true, code: true, nameAr: true } },
         purchaseOrder: {
           include: { goodsReceipts: true },
         },
@@ -89,10 +84,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         billNumber: b.billNumber,
         vendorId: b.vendorId,
         vendor: b.vendor,
-        projectId: b.projectId,
-        project: b.project,
-        subProjectId: b.subProjectId,
-        subProject: b.subProject,
         purchaseOrderId: b.purchaseOrderId,
         poNumber: b.purchaseOrder?.poNumber || null,
         date: b.date.toISOString(),
@@ -133,10 +124,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const actor = auth.actor;
 
       const vendorId = String(body.vendorId || "").trim();
-      const rawProjectId = String(body.projectId || "").trim();
-      const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
       const purchaseOrderId = body.purchaseOrderId ? String(body.purchaseOrderId).trim() : null;
-      const acquisitionCycleId = body.acquisitionCycleId ? String(body.acquisitionCycleId).trim() : null;
       const billTypeRaw = String(body.billType || "BILL").toUpperCase();
       const billType =
         billTypeRaw === "CREDIT_NOTE" || billTypeRaw === "DEBIT_NOTE" ? billTypeRaw : "BILL";
@@ -170,9 +158,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       if (!vendorId || totalAmount <= 0) {
         return jsonError("يرجى تحديد المورد وإدخال مبلغ الفاتورة", 400);
       }
-
-      const projectId =
-        rawProjectId || (await ensureDefaultCommercialProjectTx(prisma)).id;
 
       const overrideThreeWayMatch =
         Boolean(body.overrideThreeWayMatch) &&
@@ -236,10 +221,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const result = await postVendorBill({
         vendorId,
-        projectId,
-        subProjectId,
         purchaseOrderId,
-        acquisitionCycleId,
         billType,
         originalBillId,
         allocations,
@@ -328,13 +310,13 @@ async function handleBillUpdate(req: NextRequest) {
     }
 
     const nextDate = body.date ? new Date(String(body.date)) : existing.date;
-    const nextProjectId = body.projectId ? String(body.projectId).trim() : existing.projectId;
+    const nextProjectId = body.projectId ? String(body.projectId).trim() : null;
     const nextSubProjectId =
       body.subProjectId !== undefined
         ? body.subProjectId
           ? String(body.subProjectId).trim()
           : null
-        : existing.subProjectId;
+        : null;
     const nextNotes = body.notes !== undefined ? (body.notes ? String(body.notes).trim() : null) : existing.notes;
     const nextDebitAccountId = body.debitAccountId
       ? String(body.debitAccountId).trim()
@@ -420,8 +402,8 @@ async function handleBillUpdate(req: NextRequest) {
         Math.abs(nextTotal - existingTotal) > 0.005 ||
         Math.abs(nextTax - Number(existing.taxAmount)) > 0.005 ||
         Math.abs(nextWht - Number(existing.whtAmount)) > 0.005 ||
-        nextProjectId !== existing.projectId ||
-        nextSubProjectId !== existing.subProjectId ||
+        nextProjectId !== null ||
+        nextSubProjectId !== null ||
         nextCurrency !== existing.currency ||
         (nextDebitAccountId && nextDebitAccountId !== existing.debitAccountId);
 
@@ -453,8 +435,6 @@ async function handleBillUpdate(req: NextRequest) {
                 currency: nextCurrency,
                 exchangeRate: rate,
                 memo: nextNotes || `مشتريات معدلة - ${existing.vendor.nameAr}`,
-                projectId: nextProjectId,
-                subProjectId: nextSubProjectId,
               },
               ...(nextTax > 0.005
                 ? [{
@@ -463,8 +443,6 @@ async function handleBillUpdate(req: NextRequest) {
                     currency: nextCurrency,
                     exchangeRate: rate,
                     memo: `ضريبة مدخلات معدلة - ${existing.billNumber}`,
-                    projectId: nextProjectId,
-                    subProjectId: nextSubProjectId,
                   }]
                 : []),
               ...(nextWht > 0.005
@@ -474,8 +452,6 @@ async function handleBillUpdate(req: NextRequest) {
                     currency: nextCurrency,
                     exchangeRate: rate,
                     memo: `ضريبة استقطاع معدلة - ${existing.billNumber}`,
-                    projectId: nextProjectId,
-                    subProjectId: nextSubProjectId,
                   }]
                 : []),
               {
@@ -484,8 +460,6 @@ async function handleBillUpdate(req: NextRequest) {
                 currency: nextCurrency,
                 exchangeRate: rate,
                 memo: `ذمة دائنة - ${existing.vendor.nameAr}`,
-                projectId: nextProjectId,
-                subProjectId: nextSubProjectId,
               },
             ]
           : [
@@ -495,8 +469,6 @@ async function handleBillUpdate(req: NextRequest) {
                 currency: nextCurrency,
                 exchangeRate: rate,
                 memo: `إشعار دائن مورد معدل ${existing.billNumber} - ${existing.vendor.nameAr}`,
-                projectId: nextProjectId,
-                subProjectId: nextSubProjectId,
               },
               {
                 accountId: debitAccId,
@@ -504,8 +476,6 @@ async function handleBillUpdate(req: NextRequest) {
                 currency: nextCurrency,
                 exchangeRate: rate,
                 memo: nextNotes || `عكس مشتريات معدل - ${existing.billNumber}`,
-                projectId: nextProjectId,
-                subProjectId: nextSubProjectId,
               },
               ...(nextTax > 0.005
                 ? [{
@@ -514,8 +484,6 @@ async function handleBillUpdate(req: NextRequest) {
                     currency: nextCurrency,
                     exchangeRate: rate,
                     memo: `عكس ضريبة مدخلات معدلة - ${existing.billNumber}`,
-                    projectId: nextProjectId,
-                    subProjectId: nextSubProjectId,
                   }]
                 : []),
               ...(nextWht > 0.005
@@ -525,8 +493,6 @@ async function handleBillUpdate(req: NextRequest) {
                     currency: nextCurrency,
                     exchangeRate: rate,
                     memo: `عكس ضريبة استقطاع معدلة - ${existing.billNumber}`,
-                    projectId: nextProjectId,
-                    subProjectId: nextSubProjectId,
                   }]
                 : []),
             ];
@@ -540,8 +506,6 @@ async function handleBillUpdate(req: NextRequest) {
           narrationEn: `Amended Vendor Bill ${existing.billNumber}`,
           sourceType: "VENDOR_BILL",
           sourceId: existing.id,
-          projectId: nextProjectId,
-          subProjectId: nextSubProjectId,
           createdById: auth.actor.userId ?? undefined,
           skipApprovalCheck: true,
           lines,
@@ -585,8 +549,6 @@ async function handleBillUpdate(req: NextRequest) {
       const bill = await tx.vendorBill.update({
         where: { id },
         data: {
-          projectId: nextProjectId,
-          subProjectId: nextSubProjectId,
           date: nextDate,
           supplierInvoiceNumber: nextSupplierInvRaw,
           ...(body.dueDate !== undefined
@@ -609,7 +571,7 @@ async function handleBillUpdate(req: NextRequest) {
           journalEntryId: nextJournalEntryId,
           notes: nextNotes,
         },
-        include: { vendor: true, project: true, subProject: true },
+        include: { vendor: true },
       });
 
       await recordAuditDiffTx(tx, {
@@ -623,7 +585,6 @@ async function handleBillUpdate(req: NextRequest) {
           taxAmount: Number(existing.taxAmount),
           whtAmount: Number(existing.whtAmount),
           totalAmount: existingTotal,
-          projectId: existing.projectId,
           notes: existing.notes,
         },
         after: {
@@ -632,7 +593,6 @@ async function handleBillUpdate(req: NextRequest) {
           taxAmount: Number(bill.taxAmount),
           whtAmount: Number(bill.whtAmount),
           totalAmount: Number(bill.totalAmount),
-          projectId: bill.projectId,
           notes: bill.notes,
         },
       });

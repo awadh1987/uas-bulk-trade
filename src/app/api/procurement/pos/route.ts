@@ -14,7 +14,6 @@ import {
   parseFlexibleDateToYmd,
 } from "@/lib/multiUnitInventoryEngine";
 import { authorizeApiAction, isCommercialPeriodLockError, jsonError, periodLockedError } from "@/lib/apiHelpers";
-import { ensureDefaultCommercialProjectTx } from "@/lib/ops/core2OpsService";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +23,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const { searchParams } = new URL(req.url);
-    const projectId = searchParams.get("projectId");
     const status = searchParams.get("status");
     const rawTake = Number(searchParams.get("limit") || searchParams.get("take") || 200);
     const take = Number.isFinite(rawTake) && rawTake > 0 ? Math.min(500, Math.floor(rawTake)) : 200;
@@ -34,13 +32,10 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     const pos = await prisma.purchaseOrder.findMany({
       where: {
-        ...(projectId && projectId !== "ALL" ? { projectId } : {}),
         ...(status && status !== "ALL" ? { status } : {}),
       },
       include: {
         vendor: { select: { id: true, code: true, nameAr: true, nameEn: true, phone: true } },
-        project: { select: { id: true, code: true, nameAr: true, nameEn: true } },
-        subProject: { select: { id: true, code: true, nameAr: true } },
         items: true,
         goodsReceipts: { orderBy: { receivedDate: "desc" } },
         bills: { select: { id: true, billNumber: true, totalAmount: true, status: true } },
@@ -79,10 +74,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         poNumber: po.poNumber,
         vendorId: po.vendorId,
         vendor: po.vendor,
-        projectId: po.projectId,
-        project: po.project,
-        subProjectId: po.subProjectId,
-        subProject: po.subProject,
         date: po.date.toISOString(),
         status: po.status,
         subTotal: Number(po.subTotal),
@@ -309,7 +300,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
                 movementType: "PURCHASE_IN",
                 referenceType: "GRN",
                 referenceId: created.id,
-                projectId: po.projectId,
                 whZone: rawIt.whZone ? String(rawIt.whZone).trim() : whZone,
                 zoneLocation: rawIt.zoneLocation ? String(rawIt.zoneLocation).trim() : zoneLocation,
                 zoneBin: rawIt.zoneBin ? String(rawIt.zoneBin).trim() : zoneBin,
@@ -363,8 +353,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       }
 
       const vendorId = String(body.vendorId || "").trim();
-      const rawProjectId = String(body.projectId || "").trim();
-      const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
       const currency = String(body.currency || "YER").toUpperCase();
       const taxTotal = Math.max(0, Number(body.taxTotal) || 0);
       const notes = body.notes ? String(body.notes).trim() : null;
@@ -373,9 +361,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       if (!vendorId || rawItems.length === 0) {
         return jsonError("يرجى تحديد المورد وإضافة صنف واحد على الأقل", 400);
       }
-
-      const projectId =
-        rawProjectId || (await ensureDefaultCommercialProjectTx(prisma)).id;
 
       const parsedItems = rawItems.map((raw) => {
         const r = raw as Record<string, unknown>;
@@ -400,9 +385,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         data: {
           poNumber,
           vendorId,
-          projectId,
-          subProjectId,
-          acquisitionCycleId: body.acquisitionCycleId ? String(body.acquisitionCycleId) : null,
           ...(body.date ? { date: new Date(String(body.date)) } : {}),
           status: String(body.status || "APPROVED"),
           subTotal,
@@ -412,7 +394,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           notes,
           items: { create: parsedItems },
         },
-        include: { vendor: true, project: true, subProject: true, items: true },
+        include: { vendor: true, items: true },
       });
 
       return NextResponse.json({ purchaseOrder: po }, { status: 201 });
@@ -479,17 +461,6 @@ async function handlePoUpdate(req: NextRequest) {
         where: { id },
         data: {
           ...(body.vendorId !== undefined ? { vendorId: String(body.vendorId).trim() } : {}),
-          ...(body.projectId !== undefined ? { projectId: String(body.projectId).trim() } : {}),
-          ...(body.subProjectId !== undefined
-            ? { subProjectId: body.subProjectId ? String(body.subProjectId).trim() : null }
-            : {}),
-          ...(body.acquisitionCycleId !== undefined
-            ? {
-              acquisitionCycleId: body.acquisitionCycleId
-                ? String(body.acquisitionCycleId).trim()
-                : null,
-            }
-            : {}),
           ...(body.date !== undefined ? { date: new Date(String(body.date)) } : {}),
           ...(body.status !== undefined ? { status: String(body.status).trim() } : {}),
           ...(body.currency !== undefined ? { currency: String(body.currency).toUpperCase() } : {}),
@@ -498,7 +469,7 @@ async function handlePoUpdate(req: NextRequest) {
           taxTotal,
           grandTotal: nextGrandTotal,
         },
-        include: { vendor: true, project: true, subProject: true, items: true },
+        include: { vendor: true, items: true },
       });
 
       await recordAuditDiffTx(tx, {

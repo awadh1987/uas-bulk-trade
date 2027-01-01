@@ -723,7 +723,6 @@ export async function decideApprovalRequest(
                   movementType: "PURCHASE_IN",
                   referenceType: "BILL",
                   referenceId: bill.id,
-                  projectId: bill.projectId,
                   costCenterId: bill.costCenterId,
                   date: bill.date,
                   postGl: false,
@@ -810,7 +809,6 @@ export async function decideApprovalRequest(
                   movementType: "SALE_OUT",
                   referenceType: "INVOICE",
                   referenceId: inv.invoiceNumber,
-                  projectId: inv.projectId,
                   costCenterId: inv.costCenterId,
                   date: inv.date,
                   postGl: false,
@@ -825,8 +823,6 @@ export async function decideApprovalRequest(
                       ? { accountId: itemRec.cogsAccountId }
                       : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
                     debit: consumed.totalCost,
-                    projectId: inv.projectId,
-                    subProjectId: inv.subProjectId ?? null,
                     memo: `تكلفة مبيعات ${itemRec.nameAr} (${inv.invoiceNumber})`,
                   });
                   cogsGlLines.push({
@@ -839,8 +835,6 @@ export async function decideApprovalRequest(
                             : controlAccounts.inventoryAssetAccount || "113101",
                       }),
                     credit: consumed.totalCost,
-                    projectId: inv.projectId,
-                    subProjectId: inv.subProjectId ?? null,
                     memo: `تخفيض مخزون ${itemRec.nameAr} (${inv.invoiceNumber})`,
                   });
                 }
@@ -855,8 +849,6 @@ export async function decideApprovalRequest(
                   narrationAr: `تكلفة مبيعات المخزون - ${inv.invoiceNumber}`,
                   narrationEn: `Inventory COGS - ${inv.invoiceNumber}`,
                   sourceType: "SALES_INVOICE",
-                  projectId: inv.projectId,
-                  subProjectId: inv.subProjectId ?? null,
                   createdById: input.reviewer.userId,
                   status: "POSTED",
                   skipApprovalCheck: true,
@@ -1088,13 +1080,10 @@ export async function decideApprovalRequest(
             });
             const writeOffVal = Math.round(Math.abs(w.deltaBaseQty) * (w.unitCostBase || adjRes.avgUnitCostBase || 0) * 100) / 100;
             if (writeOffVal > 0.005) {
-              const [defProj, whInfo] = await Promise.all([
-                tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } }),
-                tx.warehouse.findUnique({
-                  where: { id: w.warehouseId },
-                  select: { costCenterId: true, glAccountId: true },
-                }),
-              ]);
+              const whInfo = await tx.warehouse.findUnique({
+                where: { id: w.warehouseId },
+                select: { costCenterId: true, glAccountId: true },
+              });
               const writeOffCcId = whInfo?.costCenterId ?? null;
               await postJournalEntry({
                 tx,
@@ -1104,7 +1093,6 @@ export async function decideApprovalRequest(
                 narrationEn: `Approved Inventory Write-Off (${req.documentNumber})`,
                 sourceType: "INVENTORY_MOVEMENT",
                 sourceId: req.targetId,
-                projectId: defProj?.id ?? null,
                 costCenterId: writeOffCcId,
                 createdById: input.reviewer.userId,
                 status: "POSTED",

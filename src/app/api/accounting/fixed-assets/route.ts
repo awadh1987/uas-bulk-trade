@@ -82,7 +82,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             : "OPENING_CAPITAL",
           treasuryId: body.treasuryId ? String(body.treasuryId) : null,
           vendorId: body.vendorId ? String(body.vendorId) : null,
-          projectId: body.projectId ? String(body.projectId) : null,
           costCenterId: body.costCenterId ? String(body.costCenterId) : null,
           notes: body.notes ? String(body.notes) : undefined,
           createdById: auth.actor.userId ?? undefined,

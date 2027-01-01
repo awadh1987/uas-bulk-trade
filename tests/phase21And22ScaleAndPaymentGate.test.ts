@@ -418,16 +418,8 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
         accountId: arAcc.id,
       },
     });
-    const proj =
-      (await defaultPrisma.project.findFirst()) ||
-      (await defaultPrisma.project.create({
-        data: {
-          code: "PRJ-ALPHA-01",
-          name: "مشروع ألفا",
-          nameAr: "مشروع ألفا",
-          nameEn: "Alpha Project",
-        },
-      }));
+    const _proj = { id: "removed", code: "PRJ-ALPHA-01", name: "مشروع ألفا" };
+    void _proj;
 
     await defaultPrisma.clientPortalAccount.update({
       where: { id: clientAlphaId },
@@ -447,7 +439,6 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
         tenantSlug: TEST_SLUG_A,
         invoiceNumber: "INV-ALPHA-1001",
         customerId: custAlpha.id,
-        projectId: proj.id,
         date: new Date(),
         subTotal: 40000,
         taxAmount: 0,

@@ -1,7 +1,8 @@
+type UasProject = { id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; parentProjectId?: string; estimatedValue?: number; plannedHarvests?: number; notes?: string; budgetTotal?: number; status?: string; harvests: string[]; subProjects?: Array<{ id: string; code?: string; nameAr: string }> };
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { filterAssignedProjects } from "../src/lib/permissions";
-import type { UasProject, UasUser } from "../src/types/uas";
+import type { UasUser } from "../src/types/uas";
 
 describe("Enterprise Portfolio Project Navigation & Guarded Routing Invariants", () => {
   const dummyProjects: UasProject[] = [

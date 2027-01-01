@@ -1,5 +1,7 @@
 "use client";
 
+type UasProject = { id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; parentProjectId?: string; estimatedValue?: number; plannedHarvests?: number; notes?: string; spentAmount?: number; revenueAmount?: number; harvests: string[]; harvestCycles?: Array<{ id: string; name: string; sortOrder: number; isLocked: boolean }>; subProjects?: Array<{ id: string; code?: string; nameAr: string; nameEn?: string; budget?: number; status?: string; notes?: string }> };
+
 import React, { useId, useState } from "react";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
@@ -9,7 +11,7 @@ import { UasDateInput } from "@/components/UasDateInput";
 import { computeOperatingExpenseTotal, fmtNum } from "@/lib/formulas";
 import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { getSectorTerms, type TradingSectorMode } from "@/lib/sectorTerminology";
-import type { UasOperatingExpense, UasProject } from "@/types/uas";
+import type { UasOperatingExpense } from "@/types/uas";
 import {
   AccountingDirectionSelector,
   type CustomAccountPayload,
@@ -140,8 +142,8 @@ export function ExpensesTab({
 
   function openEditDrawer(e: UasOperatingExpense) {
     setEditingId(e.id);
-    setProjectId(e.projectId);
-    setSubProjectId(e.subProjectId || "");
+    setProjectId("");
+    setSubProjectId("");
     setHarvest(e.harvest);
     setCategory(e.category);
     setSubType(e.subType);
@@ -448,13 +450,13 @@ export function ExpensesTab({
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
               {visibleExpenses.map((e) => {
-                const proj = projects.find((p) => p.id === e.projectId);
+                const proj = projects.find((p) => p.id === "");
                 return (
                   <tr key={e.id}>
                     <td className="p-2.5 font-semibold">
                       <div>{proj ? proj.name : ""} — {e.harvest}</div>
-                      {e.subProjectId && (() => {
-                        const sp = proj?.subProjects?.find((s) => s.id === e.subProjectId);
+                      {Boolean(false) && (() => {
+                        const sp = proj?.subProjects?.find((s) => s.id === "");
                         return sp ? (
                           <span className="inline-block mt-0.5 text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                             {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}

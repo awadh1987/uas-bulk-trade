@@ -96,6 +96,7 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
   let fy2025Id = "";
   let fy2026Id = "";
   let projectId = "";
+  void projectId;
   let costCenterId = "";
   let treasuryMainId = "";
   let treasuryMainAccountId = "";
@@ -246,17 +247,9 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
       });
       costCenterId = cc.id;
 
-      const proj = await prisma.project.create({
-        data: {
-          code: `PRJ-W3-${TAG}`,
-          name: "المركز التجاري الرئيسي Wave 3",
-          nameAr: "المركز التجاري الرئيسي Wave 3",
-          nameEn: "Main Commercial Branch W3",
-          costCenterId: cc.id,
-          status: "ACTIVE",
-        },
-      });
-      projectId = proj.id;
+      const _proj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
+      projectId = _proj.id;
+      // _proj.id;
 
       const tMain = await createTreasuryAccount({
         type: "VAULT",
@@ -340,7 +333,6 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
         date: new Date("2025-11-15T12:00:00.000Z"),
         narrationAr: "إيرادات تجارية FY-2025",
         sourceType: "MANUAL",
-        projectId,
         costCenterId,
         createdById: adminId,
         status: "POSTED",
@@ -354,7 +346,6 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
         date: new Date("2025-11-20T12:00:00.000Z"),
         narrationAr: "مصروفات تشغيلية FY-2025",
         sourceType: "MANUAL",
-        projectId,
         costCenterId,
         createdById: adminId,
         status: "POSTED",
@@ -473,7 +464,6 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
         date: new Date("2026-02-05T12:00:00.000Z"),
         narrationAr: "قيد إيرادات ومصروفات شاملة بما فيها 53* و 54*",
         sourceType: "MANUAL",
-        projectId,
         costCenterId,
         createdById: adminId,
         status: "POSTED",
@@ -487,7 +477,6 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
         date: new Date("2026-02-06T12:00:00.000Z"),
         narrationAr: "مصروفات إدارية 53* وأخرى 54*",
         sourceType: "MANUAL",
-        projectId,
         costCenterId,
         createdById: adminId,
         status: "POSTED",
@@ -544,7 +533,6 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
       // D1 = 2026-03-05: Credit Invoice 100,000 to Customer A
       const inv = await postSalesInvoice({
         customerId: customerAId,
-        projectId,
         costCenterId,
         amount: 100_000,
         currency: "YER",
@@ -679,7 +667,6 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
         date: new Date("2026-03-15T12:00:00.000Z"),
         narrationAr: "قيد مرحّل للاختبار",
         sourceType: "MANUAL",
-        projectId,
         costCenterId,
         createdById: adminId,
         status: "POSTED",
@@ -707,7 +694,6 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
           body: {
             date: "2026-03-16",
             narrationAr: "قيد بمرفق وهمي",
-            projectId,
             lines: [
               { accountId: treasuryMainAccountId, debit: 500 },
               { accountCode: "411101", credit: 500 },
@@ -743,7 +729,6 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
         depreciationMethod: "STRAIGHT_LINE",
         fundingSource: "VENDOR_AP",
         vendorId,
-        projectId,
         costCenterId,
         createdById: adminId,
         tenantSlug: activeSlug,
@@ -775,7 +760,6 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
         usefulLifeMonths: 60, // 1,000/month full rate
         depreciationMethod: "STRAIGHT_LINE",
         fundingSource: "OPENING_CAPITAL",
-        projectId,
         costCenterId,
         createdById: adminId,
         tenantSlug: activeSlug,
@@ -885,7 +869,6 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
         date: new Date("2026-08-05T12:00:00.000Z"),
         narrationAr: "حركات مركز تكلفة الحفيد",
         sourceType: "MANUAL",
-        projectId,
         costCenterId: leafCc.id,
         createdById: adminId,
         status: "POSTED",
@@ -899,7 +882,6 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
         date: new Date("2026-08-06T12:00:00.000Z"),
         narrationAr: "مصروف مركز تكلفة الحفيد",
         sourceType: "MANUAL",
-        projectId,
         costCenterId: leafCc.id,
         createdById: adminId,
         status: "POSTED",
@@ -913,7 +895,6 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
         date: new Date("2026-08-07T12:00:00.000Z"),
         narrationAr: "حركات مركز تكلفة الابن المباشرة",
         sourceType: "MANUAL",
-        projectId,
         costCenterId: childCc.id,
         createdById: adminId,
         status: "POSTED",
@@ -927,7 +908,6 @@ describe("Wave 3: Statutory Statements, Historical Aging & Reconciliation, Expor
         date: new Date("2026-08-08T12:00:00.000Z"),
         narrationAr: "مصروف مركز تكلفة الابن المباشر",
         sourceType: "MANUAL",
-        projectId,
         costCenterId: childCc.id,
         createdById: adminId,
         status: "POSTED",

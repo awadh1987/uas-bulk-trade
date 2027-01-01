@@ -95,7 +95,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const skip = Number.isFinite(rawSkip) && rawSkip >= 0 ? Math.floor(rawSkip) : 0;
     const cursor = (searchParams.get("cursor") || "").trim() || null;
 
-    const projectId = searchParams.get("projectId");
     const includeVoided = searchParams.get("includeVoided") === "true";
     const includeDrafts = searchParams.get("includeDrafts") === "true";
     const excludedStatuses = [
@@ -108,13 +107,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         ...(excludedStatuses.length > 0
           ? { status: { notIn: excludedStatuses }, documentStatus: { notIn: excludedStatuses } }
           : {}),
-        ...(projectId && projectId !== "ALL" ? { projectId } : {}),
       },
       include: {
         customer: { select: { id: true, code: true, nameAr: true, phone: true } },
-        project: { select: { id: true, code: true, nameAr: true } },
-        subProject: { select: { id: true, code: true, nameAr: true } },
-        harvestCycle: { select: { id: true, name: true } },
       },
       orderBy: [{ date: "desc" }, { id: "desc" }],
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip }),
@@ -321,9 +316,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       }
 
       const customerId = String(body.customerId || "").trim();
-      const projectId = body.projectId ? String(body.projectId).trim() || null : null;
-      const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
-      const harvestCycleId = body.harvestCycleId ? String(body.harvestCycleId).trim() : null;
       const invTypeRaw = String(body.invoiceType || "INVOICE").toUpperCase();
       const invoiceType =
         invTypeRaw === "CREDIT_NOTE" || invTypeRaw === "DEBIT_NOTE" ? invTypeRaw : "INVOICE";
@@ -395,9 +387,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const result = await postSalesInvoice({
         customerId,
-        projectId,
-        subProjectId,
-        harvestCycleId,
         invoiceType,
         fulfillmentMode,
         originalInvoiceId,
@@ -463,7 +452,7 @@ async function handleInvoiceUpdate(req: NextRequest) {
     const tenantSlug = getActiveTenantSlug();
     const existing = await prisma.salesInvoice.findFirst({
       where: { id, tenantSlug },
-      include: { customer: true, project: true, harvestCycle: true, items: true },
+      include: { customer: true, items: true },
     });
     if (!existing) return jsonError("فاتورة المبيعات غير موجودة", 404);
 
@@ -590,19 +579,19 @@ async function handleInvoiceUpdate(req: NextRequest) {
         ? body.projectId
           ? String(body.projectId).trim() || null
           : null
-        : existing.projectId;
+        : null;
     const nextSubProjectId =
       body.subProjectId !== undefined
         ? body.subProjectId
           ? String(body.subProjectId).trim()
           : null
-        : existing.subProjectId;
+        : null;
     const nextCycleId =
       body.harvestCycleId !== undefined
         ? body.harvestCycleId
           ? String(body.harvestCycleId).trim()
           : null
-        : existing.harvestCycleId;
+        : null;
     const nextDate = body.date ? new Date(String(body.date)) : existing.date;
     const nextNotes =
       body.notes !== undefined ? (body.notes ? String(body.notes).trim() : null) : existing.notes;
@@ -673,9 +662,9 @@ async function handleInvoiceUpdate(req: NextRequest) {
         Math.abs(nextTotal - existingTotal) > 0.005 ||
         Math.abs(nextTax - Number(existing.taxAmount)) > 0.005 ||
         Math.abs(nextWht - Number(existing.whtAmount)) > 0.005 ||
-        nextProjectId !== existing.projectId ||
-        nextSubProjectId !== existing.subProjectId ||
-        nextCycleId !== existing.harvestCycleId;
+        nextProjectId !== null ||
+        nextSubProjectId !== null ||
+        nextCycleId !== null;
 
       let nextJournalEntryId = existing.journalEntryId;
       if (financialChanged && existing.journalEntryId) {
@@ -710,9 +699,6 @@ async function handleInvoiceUpdate(req: NextRequest) {
               currency: curr,
               exchangeRate: rate,
               memo: `ذمة مدينة معدلة - ${existing.customer.nameAr}`,
-              projectId: nextProjectId,
-              subProjectId: nextSubProjectId,
-              harvestCycleId: nextCycleId,
             },
             ...(nextWht > 0.005 && whtRecAccountId
               ? [{
@@ -721,9 +707,6 @@ async function handleInvoiceUpdate(req: NextRequest) {
                 currency: curr,
                 exchangeRate: rate,
                 memo: `ضريبة مستقطعة لدى العميل - ${existing.invoiceNumber}`,
-                projectId: nextProjectId,
-                subProjectId: nextSubProjectId,
-                harvestCycleId: nextCycleId,
               }]
               : []),
             {
@@ -732,9 +715,6 @@ async function handleInvoiceUpdate(req: NextRequest) {
               currency: curr,
               exchangeRate: rate,
               memo: nextNotes || `إيراد مبيعات معدل`,
-              projectId: nextProjectId,
-              subProjectId: nextSubProjectId,
-              harvestCycleId: nextCycleId,
             },
             ...(nextTax > 0.005
               ? [{
@@ -743,9 +723,6 @@ async function handleInvoiceUpdate(req: NextRequest) {
                 currency: curr,
                 exchangeRate: rate,
                 memo: `ضريبة مخرجات معدلة - ${existing.invoiceNumber}`,
-                projectId: nextProjectId,
-                subProjectId: nextSubProjectId,
-                harvestCycleId: nextCycleId,
               }]
               : []),
           ]
@@ -756,9 +733,6 @@ async function handleInvoiceUpdate(req: NextRequest) {
               currency: curr,
               exchangeRate: rate,
               memo: nextNotes || `إشعار دائن مبيعات معدل ${existing.invoiceNumber}`,
-              projectId: nextProjectId,
-              subProjectId: nextSubProjectId,
-              harvestCycleId: nextCycleId,
             },
             ...(nextTax > 0.005
               ? [{
@@ -767,9 +741,6 @@ async function handleInvoiceUpdate(req: NextRequest) {
                 currency: curr,
                 exchangeRate: rate,
                 memo: `عكس ضريبة مخرجات معدلة - ${existing.invoiceNumber}`,
-                projectId: nextProjectId,
-                subProjectId: nextSubProjectId,
-                harvestCycleId: nextCycleId,
               }]
               : []),
             ...(nextWht > 0.005 && whtRecAccountId
@@ -779,9 +750,6 @@ async function handleInvoiceUpdate(req: NextRequest) {
                 currency: curr,
                 exchangeRate: rate,
                 memo: `عكس ضريبة مستقطعة معدلة - ${existing.invoiceNumber}`,
-                projectId: nextProjectId,
-                subProjectId: nextSubProjectId,
-                harvestCycleId: nextCycleId,
               }]
               : []),
             {
@@ -790,9 +758,6 @@ async function handleInvoiceUpdate(req: NextRequest) {
               currency: curr,
               exchangeRate: rate,
               memo: `تخفيض ذمة عميل (إشعار دائن معدل) - ${existing.customer.nameAr}`,
-              projectId: nextProjectId,
-              subProjectId: nextSubProjectId,
-              harvestCycleId: nextCycleId,
             },
           ];
 
@@ -805,8 +770,6 @@ async function handleInvoiceUpdate(req: NextRequest) {
           narrationEn: `Amended Sales Invoice ${existing.invoiceNumber}`,
           sourceType: "SALES_INVOICE",
           sourceId: existing.id,
-          projectId: nextProjectId,
-          subProjectId: nextSubProjectId,
           createdById: auth.actor.userId ?? undefined,
           skipApprovalCheck: true,
           lines,
@@ -818,9 +781,6 @@ async function handleInvoiceUpdate(req: NextRequest) {
       const invoice = await tx.salesInvoice.update({
         where: { id },
         data: {
-          projectId: nextProjectId,
-          subProjectId: nextSubProjectId,
-          harvestCycleId: nextCycleId,
           date: nextDate,
           subTotal: nextNet,
           taxAmount: nextTax,
@@ -836,7 +796,7 @@ async function handleInvoiceUpdate(req: NextRequest) {
           notes: nextNotes,
           journalEntryId: nextJournalEntryId,
         },
-        include: { customer: true, project: true, harvestCycle: true },
+        include: { customer: true },
       });
 
       await recordAuditDiffTx(tx, {
@@ -850,7 +810,6 @@ async function handleInvoiceUpdate(req: NextRequest) {
           taxAmount: Number(existing.taxAmount),
           whtAmount: Number(existing.whtAmount),
           totalAmount: existingTotal,
-          projectId: existing.projectId,
         },
         after: {
           date: invoice.date.toISOString().slice(0, 10),
@@ -858,7 +817,6 @@ async function handleInvoiceUpdate(req: NextRequest) {
           taxAmount: Number(invoice.taxAmount),
           whtAmount: Number(invoice.whtAmount),
           totalAmount: Number(invoice.totalAmount),
-          projectId: invoice.projectId,
         },
       });
 

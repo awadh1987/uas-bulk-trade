@@ -194,69 +194,8 @@ export interface UasCoaAccount {
   children?: UasCoaAccount[];
 }
 
-export interface UasSubProject {
-  id: string;
-  projectId: string;
-  code: string;
-  nameAr: string;
-  nameEn: string;
-  budget: number;
-  status?: "ACTIVE" | "PAUSED" | "COMPLETED" | string;
-  notes?: string;
-  vendorId?: string | null;
-  vendorName?: string | null;
-  actualSpend?: number;
-  revenue?: number;
-  netProfit?: number;
-  remainingBudget?: number;
-}
-
-export interface UasHarvestCycle {
-  id: string;
-  projectId: string;
-  cycleNumber?: number;
-  name: string;
-  sortOrder: number;
-  isLocked: boolean;
-}
-
-export interface UasProjectAcquisitionCycle {
-  id: string;
-  projectId: string;
-  cycleTitle: string;
-  startDate: string;
-  endDate: string;
-  contractAmount: number;
-  currency: string;
-  status: string;
-  notes?: string | null;
-}
-
-export interface UasProject {
-  id: string;
-  code?: string;
-  name: string;
-  nameAr?: string;
-  nameEn?: string;
-  type: string;
-  parentProjectId: string;
-  vendorId?: string | null;
-  ownerVendorName?: string | null;
-  budgetTotal?: number;
-  estimatedValue: number;
-  plannedHarvests: number;
-  status?: string;
-  notes: string;
-  harvests: string[];
-  harvestCycles?: UasHarvestCycle[];
-  subProjects?: UasSubProject[];
-  acquisitions?: UasProjectAcquisitionCycle[];
-}
-
 export interface UasOperatingExpense {
   id: string;
-  projectId: string;
-  subProjectId?: string | null;
   harvest: string;
   category: string;
   subType: string;
@@ -274,8 +213,6 @@ export interface UasOperatingExpense {
 export interface UasWorkerWage {
   id: string;
   workerId?: string;
-  projectId: string;
-  subProjectId?: string | null;
   harvest: string;
   name: string;
   dailyWage: number;
@@ -301,8 +238,6 @@ export interface UasSaleTransaction {
   treasuryAccountId?: string | null;
   treasuryName?: string | null;
   customerId?: string;
-  projectId: string;
-  subProjectId?: string | null;
   harvest: string;
   batch: string;
   customer: string;
@@ -438,8 +373,6 @@ export interface UasInstallmentVoucher {
 
 export interface UasInventoryBatch {
   id: string;
-  projectId: string;
-  subProjectId?: string | null;
   harvest: string;
   grade: string;
   harvestedBundles: number;
@@ -480,7 +413,6 @@ export interface UasBootstrapState {
   lockedPeriods: Record<string, boolean>;
   auditLogs: UasAuditLog[];
   users: UasUser[];
-  projects: UasProject[];
   expenses: UasOperatingExpense[];
   workers: UasWorkerWage[];
   sales: UasSaleTransaction[];
@@ -684,7 +616,6 @@ export interface ExtractedDocumentLine {
   unitPrice?: number;
   taxAmount?: number;
   costCenterId?: string | null;
-  projectId?: string | null;
 }
 
 export interface DocumentValidationWarning {
@@ -715,7 +646,6 @@ export interface ExtractedDocumentDraft {
   subtotal: number;
   taxTotal: number;
   totalAmount: number;
-  projectId?: string | null;
   costCenterId?: string | null;
   narrationAr: string;
   narrationEn: string;

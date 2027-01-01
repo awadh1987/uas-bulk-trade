@@ -64,7 +64,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           description: String(body.description || ""),
           receiptRef: body.receiptRef ? String(body.receiptRef) : null,
           costCenterId: body.costCenterId ? String(body.costCenterId) : null,
-          projectId: body.projectId ? String(body.projectId) : null,
           overrideBudget: Boolean(body.overrideBudget),
           createdById: auth.actor.userId,
         });

@@ -234,8 +234,6 @@ export async function recordStockLayerInTx(
   const lot = await tx.inventoryLot.create({
     data: {
       lotNumber: `LOT-${receivedDate.getUTCFullYear()}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
-      projectId: params.projectId ?? null,
-      harvestCycleId: params.harvestCycleId ?? null,
       itemId: item.id,
       warehouseId: params.warehouseId,
       grade: item.grade || item.nameAr,

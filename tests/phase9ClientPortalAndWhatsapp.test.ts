@@ -155,17 +155,7 @@ describe("Phase 9 — External Client Portal, Requests, Accounting Handover & Wh
             active: true,
           },
         });
-        const prj = await prisma.project.create({
-          data: {
-            id: `prj-${slug}`,
-            code: `PRJ-${slug}`,
-            name: "مزرعة الوادي الرئيسية",
-            nameAr: "مزرعة الوادي الرئيسية",
-            nameEn: "Main Valley Farm",
-            estimatedValue: 5000000,
-            plannedHarvestCount: 3,
-          },
-        });
+        const prj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
         const trs = await createTreasuryAccount({
           nameAr: "الصندوق الرئيسي",
           currency: "YER",
@@ -423,7 +413,6 @@ describe("Phase 9 — External Client Portal, Requests, Accounting Handover & Wh
         body: {
           requestId: request1Id,
           action: "CONFIRM",
-          projectId: projectIdA,
           treasuryId: treasuryIdA,
           immediatePaidAmount: 30000,
           lines: [
@@ -449,7 +438,6 @@ describe("Phase 9 — External Client Portal, Requests, Accounting Handover & Wh
         body: {
           requestId: request1Id,
           action: "CONFIRM",
-          projectId: projectIdA,
           immediatePaidAmount: 30000,
         },
       })
@@ -489,7 +477,6 @@ describe("Phase 9 — External Client Portal, Requests, Accounting Handover & Wh
         body: {
           requestId: request1Id,
           action: "HANDOVER",
-          projectId: projectIdA,
           treasuryId: treasuryIdA,
           immediatePaidAmount: 30000,
         },

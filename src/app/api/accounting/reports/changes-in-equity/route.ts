@@ -13,9 +13,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const fromDate = searchParams.get("fromDate") || undefined;
     const toDate = searchParams.get("toDate") || undefined;
-    const projectId = searchParams.get("projectId") || undefined;
     const costCenterId = searchParams.get("costCenterId") || undefined;
-    const result = await generateStatementOfChangesInEquity({ fromDate, toDate, projectId, costCenterId });
+    const result = await generateStatementOfChangesInEquity({ fromDate, toDate, costCenterId });
     return NextResponse.json(result);
   } catch (error) {
     console.error("GET /api/accounting/reports/changes-in-equity error:", error);

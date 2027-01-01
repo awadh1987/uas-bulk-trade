@@ -61,6 +61,7 @@ describe("Wave 4 Phase 5 — Feature-Gated Consolidation, POS Shifts/Z-Report & 
   let adminId = "";
   let adminToken = "";
   let projectId = "";
+  void projectId;
   let warehouseId = "";
   let treasuryId = "";
   let posItemId = "";
@@ -120,10 +121,8 @@ describe("Wave 4 Phase 5 — Feature-Gated Consolidation, POS Shifts/Z-Report & 
       });
 
       const prj =
-        (await prisma.project.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } })) ||
-        (await prisma.project.create({
-          data: { code: `PRJ-P5-${TAG}`, name: "فرع المبيعات", nameAr: "فرع المبيعات", nameEn: "POS Branch" },
-        }));
+        (await Promise.resolve({ id: "removed-project", code: "PRJ", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null })) ||
+        (await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null })));
       projectId = prj.id;
 
       const cc = await prisma.costCenter.create({
@@ -300,7 +299,6 @@ describe("Wave 4 Phase 5 — Feature-Gated Consolidation, POS Shifts/Z-Report & 
         registerCode: `POS-${TAG.slice(-4)}`,
         warehouseId,
         treasuryId,
-        projectId,
         costCenterId,
         cashierUserId: adminId,
         cashierName: "كاشير الوردية 1",

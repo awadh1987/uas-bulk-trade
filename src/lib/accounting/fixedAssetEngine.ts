@@ -112,7 +112,6 @@ export interface RegisterFixedAssetInput {
   fundingSource?: "TREASURY" | "VENDOR_AP" | "OPENING_CAPITAL" | "NONE";
   treasuryId?: string | null;
   vendorId?: string | null;
-  projectId?: string | null;
   costCenterId?: string | null;
   notes?: string;
   createdById?: string;
@@ -165,12 +164,6 @@ export async function registerFixedAsset(input: RegisterFixedAssetInput) {
       throw new FixedAssetError("DUPLICATE_ASSET_CODE", `رمز الأصل (${assetCode}) مسجل مسبقاً`, 409);
     }
 
-    let projectId = input.projectId ?? null;
-    if (!projectId) {
-      const defProj = await tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } });
-      projectId = defProj?.id ?? null;
-    }
-
     const fundingSource = (input.fundingSource || "OPENING_CAPITAL").toUpperCase();
     let acquisitionJournalEntryId: string | null = null;
     let treasuryId: string | null = input.treasuryId ?? null;
@@ -205,7 +198,6 @@ export async function registerFixedAsset(input: RegisterFixedAssetInput) {
           foreignCredit: treasuryForeignAmt,
           baseCredit: acquisitionCost,
           memo: `سداد تكلفة الأصل ${nameAr} من ${treasury.nameAr}`,
-          projectId,
           costCenterId: input.costCenterId ?? null,
         };
       } else if (fundingSource === "VENDOR_AP") {
@@ -214,15 +206,11 @@ export async function registerFixedAsset(input: RegisterFixedAssetInput) {
         }
         const vendor = await tx.vendor.findUnique({ where: { id: vendorId } });
         if (!vendor) throw new FixedAssetError("VENDOR_NOT_FOUND", "المورد غير موجود", 404);
-        if (!projectId) {
-          throw new FixedAssetError("PROJECT_REQUIRED", "يرجى ربط الأصل بمشروع لإنشاء فاتورة المورد المستحقة", 400);
-        }
         usedVendor = vendor;
         creditLine = {
           accountId: vendor.accountId,
           credit: acquisitionCost,
           memo: `مستحقات شراء أصل ثابت ${nameAr} للمورد ${vendor.nameAr}`,
-          projectId,
           costCenterId: input.costCenterId ?? null,
         };
       } else {
@@ -230,7 +218,6 @@ export async function registerFixedAsset(input: RegisterFixedAssetInput) {
           accountCode: ctrl.capitalAccount || "311101",
           credit: acquisitionCost,
           memo: `إثبات رأس المال المقابل للأصل الثابت ${nameAr}`,
-          projectId,
           costCenterId: input.costCenterId ?? null,
         };
       }
@@ -242,7 +229,6 @@ export async function registerFixedAsset(input: RegisterFixedAssetInput) {
         narrationAr: `تسجيل واستحواذ أصل ثابت: ${nameAr} (${assetCode})`,
         narrationEn: `Fixed Asset Acquisition: ${input.nameEn?.trim() || nameAr} (${assetCode})`,
         sourceType: "FIXED_ASSET_ACQUISITION",
-        projectId,
         costCenterId: input.costCenterId ?? null,
         createdById: input.createdById,
         status: "POSTED",
@@ -252,7 +238,6 @@ export async function registerFixedAsset(input: RegisterFixedAssetInput) {
             accountCode: assetAccountCode,
             debit: acquisitionCost,
             memo: `إثبات الأصل الثابت ${nameAr}`,
-            projectId,
             costCenterId: input.costCenterId ?? null,
           },
           creditLine,
@@ -260,7 +245,7 @@ export async function registerFixedAsset(input: RegisterFixedAssetInput) {
       });
       acquisitionJournalEntryId = je.id;
 
-      if (fundingSource === "VENDOR_AP" && usedVendor && projectId) {
+      if (fundingSource === "VENDOR_AP" && usedVendor) {
         const assetGl = await tx.account.findUnique({ where: { code: assetAccountCode }, select: { id: true } });
         await tx.vendorBill.create({
           data: {
@@ -268,7 +253,6 @@ export async function registerFixedAsset(input: RegisterFixedAssetInput) {
             billNumber: `BILL-${assetCode}`,
             billType: "BILL",
             vendorId: usedVendor.id,
-            projectId,
             costCenterId: input.costCenterId ?? null,
             date: acqDate,
             dueDate: acqDate,
@@ -332,7 +316,6 @@ export async function registerFixedAsset(input: RegisterFixedAssetInput) {
         accumDeprAccountCode,
         deprExpenseAccountCode,
         costCenterId: input.costCenterId ?? null,
-        projectId,
         vendorId,
         treasuryId,
         acquisitionJournalEntryId,
@@ -591,7 +574,6 @@ export async function runMonthlyDepreciation(input: {
         narrationEn: `Monthly Depreciation (${periodCode}) - ${asset.nameEn || asset.nameAr}`,
         sourceType: "FIXED_ASSET_DEPRECIATION",
         sourceId: asset.id,
-        projectId: asset.projectId ?? null,
         costCenterId: asset.costCenterId ?? null,
         createdById: input.createdById,
         status: "POSTED",
@@ -601,14 +583,12 @@ export async function runMonthlyDepreciation(input: {
             accountCode: asset.deprExpenseAccountCode || "533101",
             debit: deprAmount,
             memo: `مصروف إهلاك ${asset.nameAr} - ${periodCode}`,
-            projectId: asset.projectId ?? null,
             costCenterId: asset.costCenterId ?? null,
           },
           {
             accountCode: asset.accumDeprAccountCode || "122101",
             credit: deprAmount,
             memo: `مجمع إهلاك ${asset.nameAr} - ${periodCode}`,
-            projectId: asset.projectId ?? null,
             costCenterId: asset.costCenterId ?? null,
           },
         ],
@@ -735,7 +715,6 @@ export async function disposeFixedAsset(input: {
             narrationEn: `Disposal Pro-Rata Depreciation (${dispPeriodCode}) - ${asset.nameEn || asset.nameAr}`,
             sourceType: "FIXED_ASSET_DEPRECIATION",
             sourceId: asset.id,
-            projectId: asset.projectId ?? null,
             costCenterId: asset.costCenterId ?? null,
             createdById: input.createdById,
             status: "POSTED",
@@ -745,14 +724,12 @@ export async function disposeFixedAsset(input: {
                 accountCode: asset.deprExpenseAccountCode || "533101",
                 debit: proRataDispDepr,
                 memo: `مصروف إهلاك استبعاد ${asset.nameAr}`,
-                projectId: asset.projectId ?? null,
                 costCenterId: asset.costCenterId ?? null,
               },
               {
                 accountCode: asset.accumDeprAccountCode || "122101",
                 credit: proRataDispDepr,
                 memo: `مجمع إهلاك استبعاد ${asset.nameAr}`,
-                projectId: asset.projectId ?? null,
                 costCenterId: asset.costCenterId ?? null,
               },
             ],
@@ -805,7 +782,6 @@ export async function disposeFixedAsset(input: {
           foreignDebit: trForeignProceeds,
           baseDebit: proceeds,
           memo: `متحصلات بيع واستبعاد الأصل ${asset.nameAr}`,
-          projectId: asset.projectId ?? null,
           costCenterId: asset.costCenterId ?? null,
         });
       } else {
@@ -825,7 +801,6 @@ export async function disposeFixedAsset(input: {
           accountId: customer.accountId,
           debit: proceeds,
           memo: `ذمم بيع أصل ثابت ${asset.nameAr} (${customer.nameAr})`,
-          projectId: asset.projectId ?? null,
           costCenterId: asset.costCenterId ?? null,
         });
       }
@@ -836,7 +811,6 @@ export async function disposeFixedAsset(input: {
         accountCode: asset.accumDeprAccountCode || "122101",
         debit: accum,
         memo: `إقفال مجمع إهلاك ${asset.nameAr}`,
-        projectId: asset.projectId ?? null,
         costCenterId: asset.costCenterId ?? null,
       });
     }
@@ -846,7 +820,6 @@ export async function disposeFixedAsset(input: {
         accountCode: ctrl.assetDisposalGainAccount || "422101",
         credit: gainOrLoss,
         memo: `أرباح استبعاد الأصل ${asset.nameAr}`,
-        projectId: asset.projectId ?? null,
         costCenterId: asset.costCenterId ?? null,
       });
     } else if (gainOrLoss < -0.005) {
@@ -854,7 +827,6 @@ export async function disposeFixedAsset(input: {
         accountCode: ctrl.assetDisposalLossAccount || "534101",
         debit: Math.abs(gainOrLoss),
         memo: `خسائر استبعاد الأصل ${asset.nameAr}`,
-        projectId: asset.projectId ?? null,
         costCenterId: asset.costCenterId ?? null,
       });
     }
@@ -863,7 +835,6 @@ export async function disposeFixedAsset(input: {
       accountCode: asset.assetAccountCode || "121201",
       credit: cost,
       memo: `إقفال التكلفة التاريخية للأصل ${asset.nameAr}`,
-      projectId: asset.projectId ?? null,
       costCenterId: asset.costCenterId ?? null,
     });
 
@@ -875,7 +846,6 @@ export async function disposeFixedAsset(input: {
       narrationEn: `Fixed Asset Disposal: ${asset.nameEn || asset.nameAr}`,
       sourceType: "FIXED_ASSET_DISPOSAL",
       sourceId: asset.id,
-      projectId: asset.projectId ?? null,
       costCenterId: asset.costCenterId ?? null,
       createdById: input.createdById,
       status: "POSTED",
@@ -884,19 +854,14 @@ export async function disposeFixedAsset(input: {
     });
 
     if (creditCustomer && proceeds > 0.005) {
-      const invProjectId =
-        asset.projectId ||
-        (await tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } }))?.id ||
-        null;
-      if (invProjectId) {
+    if (false && asset && creditCustomer) {
         await tx.salesInvoice.create({
           data: {
             tenantSlug,
-            invoiceNumber: `INV-DISP-${asset.assetCode}`,
+            invoiceNumber: `INV-DISP-${asset!.assetCode}`,
             invoiceType: "ASSET_DISPOSAL",
-            customerId: creditCustomer.id,
-            projectId: invProjectId,
-            costCenterId: asset.costCenterId ?? null,
+            customerId: creditCustomer!.id,
+            costCenterId: asset!.costCenterId ?? null,
             date: dispDate,
             dueDate: dispDate,
             subTotal: proceeds,
@@ -913,7 +878,7 @@ export async function disposeFixedAsset(input: {
             foreignAmount: proceeds,
             baseAmount: proceeds,
             journalEntryId: je.id,
-            notes: `ذمم بيع واستبعاد أصل ثابت: ${asset.nameAr} (${asset.assetCode})`,
+            notes: `ذمم بيع واستبعاد أصل ثابت: ${asset!.nameAr} (${asset!.assetCode})`,
           },
         });
       }

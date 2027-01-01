@@ -13,13 +13,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const fromDate = searchParams.get("fromDate") || undefined;
     const toDate = searchParams.get("toDate") || undefined;
-    const projectId = searchParams.get("projectId") || undefined;
     const costCenterId = searchParams.get("costCenterId") || undefined;
 
     const notes = await generateStatutoryDisclosureNotes({
       fromDate,
       toDate,
-      projectId,
       costCenterId,
     });
 

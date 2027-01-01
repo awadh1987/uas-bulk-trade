@@ -2,13 +2,10 @@ import crypto from "node:crypto";
 import type {
   CurrencyRate,
   EnterpriseProfile,
-  HarvestCycle,
-  HarvestInventoryBatch,
   ImmutableAuditLog,
   InstallmentVoucher,
   OperatingExpense,
   Prisma,
-  ProjectAcquisitionCycle,
   SaleTransaction,
   SystemSettings,
   TreasuryAccount,
@@ -53,26 +50,12 @@ import type {
   UasInstallmentVoucher,
   UasInventoryBatch,
   UasOperatingExpense,
-  UasProject,
   UasSaleTransaction,
   UasSystemSettings,
   UasTreasuryAccount,
   UasUser,
   UasWorkerWage,
 } from "@/types/uas";
-
-type ProjectWithRelations = Prisma.ProjectGetPayload<{
-  include: {
-    harvestCycles: true;
-    subProjects: {
-      include: {
-        vendor: { select: { id: true; nameAr: true } };
-      };
-    };
-    ownerVendor: { select: { id: true; nameAr: true } };
-    acquisitions: true;
-  };
-}>;
 
 const SCRYPT_PREFIX = "scrypt$";
 const SCRYPT_KEYLEN = 64;
@@ -148,26 +131,13 @@ export function parseAssignedProjects(
   }
 }
 
-export async function findHarvestCycle(
-  tx: Prisma.TransactionClient,
-  projectId: string,
-  harvestName: string,
-): Promise<HarvestCycle | null> {
-  return tx.harvestCycle.findFirst({
-    where: {
-      projectId,
-      name: harvestName,
-    },
-  });
-}
-
 export async function isHarvestLockedTx(
-  tx: Prisma.TransactionClient,
-  projectId: string,
-  harvestName: string,
+  _tx: Prisma.TransactionClient,
+  _harvestName: string,
 ): Promise<boolean> {
-  const cycle = await findHarvestCycle(tx, projectId, harvestName);
-  return Boolean(cycle?.isLocked);
+  void _tx;
+  void _harvestName;
+  return false;
 }
 
 export async function appendAuditLogTx(
@@ -309,69 +279,6 @@ function mapExchangeRates(rates: CurrencyRate[]): Record<CurrencyCode, number> {
   return exchangeRates;
 }
 
-function mapProjects(projects: ProjectWithRelations[]): {
-  mappedProjects: UasProject[];
-  lockedPeriods: Record<string, boolean>;
-} {
-  const lockedPeriods: Record<string, boolean> = {};
-  const mappedProjects: UasProject[] = projects.map(
-    (p: ProjectWithRelations) => {
-      for (const hc of p.harvestCycles) {
-        lockedPeriods[`${p.id}::${hc.name}`] = hc.isLocked;
-      }
-      return {
-        id: p.id,
-        code: p.code,
-        name: p.name,
-        nameAr: p.nameAr,
-        nameEn: p.nameEn,
-        type: p.type,
-        parentProjectId: p.parentProjectId || "",
-        vendorId: p.vendorId ?? null,
-        ownerVendorName: p.ownerVendor?.nameAr ?? null,
-        budgetTotal: Number(p.budgetTotal) || Number(p.estimatedValue),
-        estimatedValue: Number(p.estimatedValue),
-        plannedHarvests: p.plannedHarvestCount,
-        status: p.status,
-        notes: p.notes,
-        harvests: p.harvestCycles.map((hc: HarvestCycle) => hc.name),
-        harvestCycles: p.harvestCycles.map((hc: HarvestCycle) => ({
-          id: hc.id,
-          projectId: hc.projectId,
-          cycleNumber: hc.cycleNumber,
-          name: hc.name,
-          sortOrder: hc.sortOrder,
-          isLocked: hc.isLocked,
-        })),
-        subProjects: p.subProjects.map((sp) => ({
-          id: sp.id,
-          projectId: sp.projectId,
-          code: sp.code,
-          nameAr: sp.nameAr,
-          nameEn: sp.nameEn,
-          budget: Number(sp.budget) || 0,
-          status: sp.status,
-          notes: sp.notes,
-          vendorId: sp.vendorId,
-          vendorName: sp.vendor?.nameAr ?? null,
-        })),
-        acquisitions: p.acquisitions.map((ac: ProjectAcquisitionCycle) => ({
-          id: ac.id,
-          projectId: ac.projectId,
-          cycleTitle: ac.cycleTitle,
-          startDate: ac.startDate.toISOString().slice(0, 10),
-          endDate: ac.endDate.toISOString().slice(0, 10),
-          contractAmount: Number(ac.contractAmount) || 0,
-          currency: ac.currency,
-          status: ac.status,
-          notes: ac.notes ?? "",
-        })),
-      };
-    },
-  );
-  return { mappedProjects, lockedPeriods };
-}
-
 function mapTreasury(accounts: TreasuryAccount[]): UasTreasuryAccount[] {
   return accounts.map((t: TreasuryAccount) => ({
     id: t.id,
@@ -417,17 +324,8 @@ function mapInstallments(
   }));
 }
 
-function mapInventory(batches: HarvestInventoryBatch[]): UasInventoryBatch[] {
-  return batches.map((b: HarvestInventoryBatch) => ({
-    id: b.id,
-    projectId: b.projectId,
-    subProjectId: b.subProjectId ?? null,
-    harvest: b.harvestName,
-    grade: b.productGrade,
-    harvestedBundles: b.harvestedBundles,
-    shrinkageBundles: b.shrinkageBundles,
-    notes: b.notes,
-  }));
+function mapInventory(): UasInventoryBatch[] {
+  return [];
 }
 
 function mapAuditLogs(logs: ImmutableAuditLog[]): UasAuditLog[] {
@@ -444,8 +342,6 @@ function mapAuditLogs(logs: ImmutableAuditLog[]): UasAuditLog[] {
 function mapExpenses(expenses: OperatingExpense[]): UasOperatingExpense[] {
   return expenses.map((e: OperatingExpense) => ({
     id: e.id,
-    projectId: e.projectId,
-    subProjectId: e.subProjectId ?? null,
     harvest: e.harvestName,
     category: e.category,
     subType: e.subType,
@@ -461,8 +357,6 @@ function mapWorkers(workers: WorkerWageEntry[]): UasWorkerWage[] {
   return workers.map((w: WorkerWageEntry) => ({
     id: w.id,
     workerId: w.workerId,
-    projectId: w.projectId,
-    subProjectId: w.subProjectId ?? null,
     harvest: w.harvestName,
     name: w.workerName,
     dailyWage: Number(w.dailyWage),
@@ -485,8 +379,6 @@ function mapSales(sales: SaleTransaction[]): UasSaleTransaction[] {
     revenueAccountCode: s.revenueAccountCode ?? "411101",
     treasuryAccountId: s.treasuryAccountId ?? null,
     customerId: s.customerId,
-    projectId: s.projectId ?? "",
-    subProjectId: s.subProjectId ?? null,
     harvest: s.harvestName,
     batch: s.saleBatchLabel,
     customer: s.customerName,
@@ -522,7 +414,6 @@ export async function getPublicBootstrapState(): Promise<UasBootstrapState> {
     lockedPeriods: {},
     auditLogs: [],
     users: [],
-    projects: [],
     expenses: [],
     workers: [],
     sales: [],
@@ -573,17 +464,12 @@ export async function getBootstrapState(): Promise<UasBootstrapState> {
     1000,
     Math.max(50, Number(process.env.UAS_BOOTSTRAP_AUDIT_LIMIT) || 200)
   );
-  const BOOTSTRAP_PROJECTS_LIMIT = Math.min(
-    500,
-    Math.max(50, Number(process.env.UAS_BOOTSTRAP_PROJECTS_LIMIT) || 200)
-  );
 
   const [
     settingsRow,
     rates,
     treasuryAccounts,
     installments,
-    inventoryBatches,
     auditLogs,
   ] = await Promise.all([
     prisma.systemSettings.findUnique({ where: { id: "default" } }),
@@ -593,17 +479,14 @@ export async function getBootstrapState(): Promise<UasBootstrapState> {
       orderBy: { createdAt: "desc" },
       take: BOOTSTRAP_HISTORY_LIMIT,
     }),
-    prisma.harvestInventoryBatch.findMany({
-      orderBy: { createdAt: "desc" },
-      take: BOOTSTRAP_HISTORY_LIMIT,
-    }),
+    Promise.resolve([]),
     prisma.immutableAuditLog.findMany({
       orderBy: { createdAt: "desc" },
       take: BOOTSTRAP_AUDIT_LIMIT,
     }),
   ]);
 
-  const [usersQuery, projects, expenses, workers, sales] = await Promise.all([
+  const [usersQuery, expenses, workers, sales] = await Promise.all([
     prisma.user.findMany({
       orderBy: { createdAt: "asc" },
       select: {
@@ -633,29 +516,6 @@ export async function getBootstrapState(): Promise<UasBootstrapState> {
         mustChangePassword: true,
         passwordUpdatedAt: true,
         assignedProjects: true,
-      },
-    }),
-    prisma.project.findMany({
-      orderBy: { createdAt: "asc" },
-      take: BOOTSTRAP_PROJECTS_LIMIT,
-      include: {
-        harvestCycles: {
-          orderBy: { sortOrder: "asc" },
-        },
-        subProjects: {
-          orderBy: { code: "asc" },
-          include: {
-            vendor: {
-              select: { id: true, nameAr: true },
-            },
-          },
-        },
-        ownerVendor: {
-          select: { id: true, nameAr: true },
-        },
-        acquisitions: {
-          orderBy: { startDate: "asc" },
-        },
       },
     }),
     prisma.operatingExpense.findMany({
@@ -739,7 +599,7 @@ export async function getBootstrapState(): Promise<UasBootstrapState> {
     }
   }
 
-  const { mappedProjects, lockedPeriods } = mapProjects(projects);
+  const lockedPeriods: Record<string, boolean> = {};
 
   return {
     enterpriseProfile: mapEnterpriseProfile(enterpriseProfile),
@@ -747,7 +607,7 @@ export async function getBootstrapState(): Promise<UasBootstrapState> {
     exchangeRates: mapExchangeRates(rates),
     treasuryAccounts: mapTreasury(treasuryAccounts),
     installments: mapInstallments(installments),
-    inventoryBatches: mapInventory(inventoryBatches),
+    inventoryBatches: mapInventory(),
     lockedPeriods,
     auditLogs: mapAuditLogs(auditLogs),
     users: users.map((u) => {
@@ -802,7 +662,6 @@ export async function getBootstrapState(): Promise<UasBootstrapState> {
         assignedProjects: parseAssignedProjects(u.assignedProjects),
       };
     }),
-    projects: mappedProjects,
     expenses: mapExpenses(expenses),
     workers: mapWorkers(workers),
     sales: mapSales(sales),

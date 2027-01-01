@@ -193,7 +193,7 @@ function buildSystemGroundingPrompt(
   const commercialMode = isCommercialAgentMode(wCtx.activeTradingSector);
   const role = ctx.user ? normalizeRole(ctx.user) : "SUPER_ADMIN";
   const profile = ctx.state?.enterpriseProfile;
-  const projects = (ctx.state?.projects ?? []).slice(0, 8).map((p) => ({
+  const projects = (([] as Array<{ id: string; code?: string; name: string; budgetTotal?: number; harvests: string[] }>)).slice(0, 8).map((p) => ({
     id: p.id,
     code: p.code,
     name: p.name,
@@ -245,7 +245,7 @@ function buildSystemGroundingPrompt(
       headline: lang === "ar" ? diagReport.headlineAr : diagReport.headlineEn,
     },
     counts: {
-      projects: (ctx.state?.projects ?? []).length,
+      projects: (([] as Array<{ id: string; code?: string; name: string; budgetTotal?: number; harvests: string[] }>)).length,
       sales: (ctx.state?.sales ?? []).length,
       expenses: (ctx.state?.expenses ?? []).length,
       workers: (ctx.state?.workers ?? []).length,

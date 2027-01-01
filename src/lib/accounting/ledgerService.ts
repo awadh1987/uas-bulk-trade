@@ -9,7 +9,7 @@ import {
   computeWorkerWageTotals,
 } from "@/lib/formulas";
 import type { AccountType } from "./coaCatalog";
-import { mapExpenseCategoryToCoaCode, mapProjectIdToSalesRevenueCode } from "./coaCatalog";
+import { mapExpenseCategoryToCoaCode } from "./coaCatalog";
 import {
   assertPostableAccount,
   deriveGenFields,
@@ -60,9 +60,6 @@ export interface JournalLineInput {
   currency?: string;
   exchangeRate?: number;
   memo?: string;
-  projectId?: string | null;
-  subProjectId?: string | null;
-  harvestCycleId?: string | null;
   costCenterId?: string | null;
 }
 
@@ -81,8 +78,6 @@ export interface PostJournalEntryInput {
   sourceId?: string;
   entryType?: "NORMAL" | "OPENING" | "ADJUSTMENT" | "YEAR_END_CLOSING";
   fiscalYearId?: string | null;
-  projectId?: string | null;
-  subProjectId?: string | null;
   costCenterId?: string | null;
   createdById?: string;
   status?: "DRAFT" | "PENDING_APPROVAL" | "APPROVED" | "POSTED" | "VOIDED";
@@ -117,10 +112,7 @@ export interface PostVendorBillItemInput {
 
 export interface PostVendorBillInput {
   vendorId: string;
-  projectId: string;
-  subProjectId?: string | null;
   purchaseOrderId?: string | null;
-  acquisitionCycleId?: string | null;
   billType?: "BILL" | "CREDIT_NOTE" | "DEBIT_NOTE";
   originalBillId?: string | null;
   allocations?: Array<{ billId: string; amount: number }>;
@@ -160,9 +152,6 @@ export interface PostVendorPaymentInput {
   vendorId: string;
   billId?: string | null;
   allocations?: Array<{ billId: string; amount: number }>;
-  projectId?: string | null;
-  subProjectId?: string | null;
-  acquisitionCycleId?: string | null;
   treasuryId: string;
   amount: number;
   transferFee?: number;
@@ -266,9 +255,6 @@ export type DirectSalesFulfillmentMode = "DIRECT_COUNTER_DISPATCH" | "QUEUE_OUTB
 
 export interface PostSalesInvoiceInput {
   customerId: string;
-  projectId?: string | null;
-  subProjectId?: string | null;
-  harvestCycleId?: string | null;
   invoiceType?: "INVOICE" | "CREDIT_NOTE" | "DEBIT_NOTE";
   fulfillmentMode?: DirectSalesFulfillmentMode;
   originalInvoiceId?: string | null;
@@ -308,8 +294,6 @@ export interface PostCustomerReceiptInput {
   customerId: string;
   invoiceId?: string | null;
   allocations?: Array<{ invoiceId: string; amount: number }>;
-  projectId?: string | null;
-  subProjectId?: string | null;
   treasuryId: string;
   amount: number;
   currency?: string;
@@ -332,8 +316,6 @@ export interface PostCustomerReceiptInput {
 export interface FinancialReportFilters {
   fromDate?: string | Date;
   toDate?: string | Date;
-  projectId?: string;
-  subProjectId?: string;
   costCenterId?: string;
   maxLevel?: number;
   includeYearEndClosing?: boolean;
@@ -892,9 +874,6 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
       baseDebit: number;
       baseCredit: number;
       memo: string;
-      projectId: string | null;
-      subProjectId: string | null;
-      harvestCycleId: string | null;
       costCenterId: string | null;
     }> = [];
 
@@ -988,12 +967,6 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
         baseDebit: debitBase,
         baseCredit: creditBase,
         memo: line.memo || input.narrationAr,
-        projectId: line.projectId !== undefined ? line.projectId : input.projectId ?? null,
-        subProjectId:
-          line.subProjectId !== undefined
-            ? line.subProjectId
-            : input.subProjectId ?? null,
-        harvestCycleId: line.harvestCycleId ?? null,
         costCenterId: input.preserveExactLineCostCenters
           ? line.costCenterId ?? null
           : resolveLineCostCenter({
@@ -1046,9 +1019,6 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
           baseDebit: roundingLine.baseDebit,
           baseCredit: roundingLine.baseCredit,
           memo: roundingLine.memo || "فروق تقريب عملات أجنبية / FX rounding adjustment",
-          projectId: input.projectId ?? null,
-          subProjectId: input.subProjectId ?? null,
-          harvestCycleId: null,
           costCenterId: input.costCenterId ?? null,
         });
         totalDebitBase = dAdd(totalDebitBase, roundingLine.baseDebit, 4);
@@ -1126,8 +1096,6 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
         sourceId: input.sourceId || null,
         entryType,
         fiscalYearId: resolvedFiscalYearId,
-        projectId: input.projectId || null,
-        subProjectId: input.subProjectId || null,
         createdById,
         autoReverseNextPeriod,
         autoReverseDate: resolvedAutoReverseDate,
@@ -1390,8 +1358,6 @@ export async function reverseJournalEntry(input: {
       narrationEn: `Reversal of ${original.entryNumber}${input.reason ? `: ${input.reason}` : ""}`,
       sourceType: "REVERSAL",
       sourceId: original.id,
-      projectId: original.projectId,
-      subProjectId: original.subProjectId,
       costCenterId: null,
       preserveExactLineCostCenters: true,
       createdById: input.createdById,
@@ -1409,9 +1375,6 @@ export async function reverseJournalEntry(input: {
         currency: l.currencyCode || l.currency,
         exchangeRate: toNum(l.exchangeRate),
         memo: `عكس: ${l.memo || original.entryNumber}`,
-        projectId: l.projectId,
-        subProjectId: l.subProjectId,
-        harvestCycleId: l.harvestCycleId,
         costCenterId: l.costCenterId ?? null,
       })),
     });
@@ -1457,11 +1420,7 @@ export async function postVendorBill(input: PostVendorBillInput) {
       include: { account: true },
     });
     if (!vendor) throw new Error("VENDOR_NOT_FOUND");
-
-    const project = await tx.project.findUnique({ where: { id: input.projectId } });
-    if (!project) throw new Error("PROJECT_NOT_FOUND");
-
-    const computedFromItems =
+const computedFromItems =
       input.items && input.items.length > 0
         ? input.items.reduce(
           (sum, item) => dAdd(sum, dMul(Number(item.quantity), Number(item.unitPrice), 4), 4),
@@ -1756,14 +1715,13 @@ export async function postVendorBill(input: PostVendorBillInput) {
       userId: input.createdById,
     });
 
-    const costCenterId = input.costCenterId ?? project.costCenterId ?? vendor.costCenterId ?? null;
+    const costCenterId = input.costCenterId ?? vendor.costCenterId ?? null;
     if (!isCreditNote && debitAccount.type === "EXPENSE") {
       await checkBudgetAvailabilityTx(tx, {
         accountId: debitAccount.id,
         date: billDate,
         proposedBaseAmount: round4(dMul(netAmount, rate, 4)),
         costCenterId,
-        projectId: project.id,
         overrideBudget: input.overrideBudget,
         actorUserId: input.createdById,
       });
@@ -1790,8 +1748,6 @@ export async function postVendorBill(input: PostVendorBillInput) {
           currency,
           exchangeRate: rate,
           memo: input.notes || `إقفال وسيط استلام البضائع (${billType}) من ${vendor.nameAr}`,
-          projectId: project.id,
-          subProjectId: input.subProjectId ?? null,
         });
         const ppvAccountCode = controlAccounts.cogsInventoryAccount || "512201";
         jeLines.push({
@@ -1803,8 +1759,6 @@ export async function postVendorBill(input: PostVendorBillInput) {
             ppvDiff > 0
               ? `فرق سعر مشتريات (PPV) - ${billNumber}`
               : `وفر/فرق سعر مشتريات (PPV) - ${billNumber}`,
-          projectId: project.id,
-          subProjectId: input.subProjectId ?? null,
         });
       } else {
         jeLines.push({
@@ -1813,8 +1767,6 @@ export async function postVendorBill(input: PostVendorBillInput) {
           currency,
           exchangeRate: rate,
           memo: input.notes || `مشتريات (${billType}) من ${vendor.nameAr}`,
-          projectId: project.id,
-          subProjectId: input.subProjectId ?? null,
         });
       }
       for (const [vatCode, amt] of purchaseTaxByAccount.entries()) {
@@ -1825,8 +1777,6 @@ export async function postVendorBill(input: PostVendorBillInput) {
             currency,
             exchangeRate: rate,
             memo: `ضريبة مدخلات - ${billNumber}`,
-            projectId: project.id,
-            subProjectId: input.subProjectId ?? null,
           });
         }
       }
@@ -1838,8 +1788,6 @@ export async function postVendorBill(input: PostVendorBillInput) {
             currency,
             exchangeRate: rate,
             memo: `ضريبة استقطاع من المنبع - ${billNumber}`,
-            projectId: project.id,
-            subProjectId: input.subProjectId ?? null,
           });
         }
       }
@@ -1849,8 +1797,6 @@ export async function postVendorBill(input: PostVendorBillInput) {
         currency,
         exchangeRate: rate,
         memo: `ذمة دائنة - ${vendor.nameAr} (${billNumber})`,
-        projectId: project.id,
-        subProjectId: input.subProjectId ?? null,
       });
     } else {
       // Purchase Credit Note: DR Vendor Payable, CR Expense/Inventory & Input VAT
@@ -1860,8 +1806,6 @@ export async function postVendorBill(input: PostVendorBillInput) {
         currency,
         exchangeRate: rate,
         memo: `إشعار دائن مورد ${billNumber} - ${vendor.nameAr}`,
-        projectId: project.id,
-        subProjectId: input.subProjectId ?? null,
       });
       jeLines.push({
         accountId: debitAccount.id,
@@ -1869,8 +1813,6 @@ export async function postVendorBill(input: PostVendorBillInput) {
         currency,
         exchangeRate: rate,
         memo: `عكس مشتريات (إشعار دائن) - ${billNumber}`,
-        projectId: project.id,
-        subProjectId: input.subProjectId ?? null,
       });
       for (const [vatCode, amt] of purchaseTaxByAccount.entries()) {
         if (amt > 0.005) {
@@ -1880,8 +1822,6 @@ export async function postVendorBill(input: PostVendorBillInput) {
             currency,
             exchangeRate: rate,
             memo: `عكس ضريبة مدخلات - ${billNumber}`,
-            projectId: project.id,
-            subProjectId: input.subProjectId ?? null,
           });
         }
       }
@@ -1893,8 +1833,6 @@ export async function postVendorBill(input: PostVendorBillInput) {
             currency,
             exchangeRate: rate,
             memo: `عكس ضريبة استقطاع - ${billNumber}`,
-            projectId: project.id,
-            subProjectId: input.subProjectId ?? null,
           });
         }
       }
@@ -1905,11 +1843,9 @@ export async function postVendorBill(input: PostVendorBillInput) {
       date: billDate,
       costCenterId,
       reference: billNumber,
-      narrationAr: `${isCreditNote ? "إشعار دائن مورد" : billType === "DEBIT_NOTE" ? "إشعار مدين مورد" : "فاتورة مورد"} ${billNumber} - ${vendor.nameAr} (${project.nameAr})`,
+      narrationAr: `${isCreditNote ? "إشعار دائن مورد" : billType === "DEBIT_NOTE" ? "إشعار مدين مورد" : "فاتورة مورد"} ${billNumber} - ${vendor.nameAr}`,
       narrationEn: `Vendor ${billType} ${billNumber} - ${vendor.nameEn || vendor.nameAr}`,
       sourceType: "VENDOR_BILL",
-      projectId: project.id,
-      subProjectId: input.subProjectId ?? null,
       createdById: input.createdById,
       status: "POSTED",
       skipApprovalCheck: true,
@@ -1928,10 +1864,7 @@ export async function postVendorBill(input: PostVendorBillInput) {
         allocationsJson: billAllocList.length > 0 ? JSON.stringify(billAllocList.map((a) => ({ billId: a.billId, amount: a.amount }))) : null,
         unappliedAmount: isCreditNote ? unappliedBillCredit : 0,
         vendorId: vendor.id,
-        projectId: project.id,
-        subProjectId: input.subProjectId ?? null,
         purchaseOrderId: input.purchaseOrderId ?? null,
-        acquisitionCycleId: input.acquisitionCycleId ?? null,
         date: billDate,
         dueDate: input.dueDate ? new Date(input.dueDate) : null,
         status: isCreditNote ? "PAID" : "POSTED",
@@ -1962,7 +1895,7 @@ export async function postVendorBill(input: PostVendorBillInput) {
         notes: input.notes || null,
         ...(preparedItems.length > 0 ? { items: { create: preparedItems } } : {}),
       },
-      include: { vendor: true, project: true, subProject: true, purchaseOrder: true, items: true },
+      include: { vendor: true, purchaseOrder: true, items: true },
     });
 
     await tx.journalEntry.update({ where: { id: je.id }, data: { sourceId: bill.id } });
@@ -2023,7 +1956,6 @@ export async function postVendorBill(input: PostVendorBillInput) {
             movementType: "PURCHASE_IN",
             referenceType: "BILL",
             referenceId: bill.id,
-            projectId: project.id,
             costCenterId,
             date: billDate,
             postGl: false,
@@ -2079,7 +2011,7 @@ export async function postVendorBill(input: PostVendorBillInput) {
     const finalBill = approval.requiresApproval
       ? await tx.vendorBill.findUniqueOrThrow({
         where: { id: bill.id },
-        include: { vendor: true, project: true, subProject: true, purchaseOrder: true, items: true },
+        include: { vendor: true, purchaseOrder: true, items: true },
       })
       : bill;
 
@@ -2120,9 +2052,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
     const voucherNumber = await nextSequenceCode(tx, "paymentVoucher", "PV", payDate);
     const controlAccounts = await getControlAccountsTx(tx);
 
-    let projectId: string | null = input.projectId ?? null;
-    let subProjectId: string | null = input.subProjectId ?? null;
-    let acquisitionCycleId: string | null = input.acquisitionCycleId ?? null;
     let linkedBillCurrency = currency;
     let settledBillForeignAmt = amount;
     let bookedBillRate = rate;
@@ -2213,9 +2142,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
         if (toNum(bill.balanceDue) <= 0.005) {
           throw new Error(`BILL_ALREADY_PAID: الفاتورة (${bill.billNumber}) مسددة بالكامل مسبقاً.`);
         }
-        projectId = projectId || bill.projectId;
-        subProjectId = subProjectId || bill.subProjectId;
-        acquisitionCycleId = acquisitionCycleId || bill.acquisitionCycleId;
         const bCurr = (bill.currency || "YER").toUpperCase();
         const currentBillSpotRate = await getExchangeRateToYER(tx, bCurr, payDate);
         const allocBase = dMul(Number(alloc.amount), rate, 4);
@@ -2259,8 +2185,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
               currency: bCurr,
               exchangeRate: billBookedRate,
               memo: `${input.notes || `سداد للمورد ${vendor.nameAr}`} (${bill.billNumber})`,
-              projectId,
-              subProjectId,
             });
           } else {
             apSettlementLines.push({
@@ -2270,8 +2194,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
               currency: bCurr,
               exchangeRate: effectiveAllocRate,
               memo: `${input.notes || `سداد للمورد ${vendor.nameAr}`} (${bill.billNumber})`,
-              projectId,
-              subProjectId,
             });
           }
         } else {
@@ -2282,8 +2204,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
             currency: "YER",
             exchangeRate: 1,
             memo: `${input.notes || `سداد للمورد ${vendor.nameAr}`} (${bill.billNumber})`,
-            projectId,
-            subProjectId,
           });
         }
 
@@ -2310,8 +2230,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
         currency,
         exchangeRate: rate,
         memo: input.notes || `دفعة مقدمة تحت الحساب للمورد ${vendor.nameAr}`,
-        projectId,
-        subProjectId,
       });
     }
 
@@ -2341,8 +2259,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
         currency: "YER",
         exchangeRate: 1,
         memo: `أرباح فروق عملة محققة لسند الصرف ${voucherNumber}`,
-        projectId,
-        subProjectId,
       };
     } else if (netFxDelta < -0.005) {
       const fxLossAcc = await ensureControlAccountTx(tx, fxLossCode, {
@@ -2357,8 +2273,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
         currency: "YER",
         exchangeRate: 1,
         memo: `خسائر فروق عملة محققة لسند الصرف ${voucherNumber}`,
-        projectId,
-        subProjectId,
       };
     }
 
@@ -2372,8 +2286,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
             currency,
             exchangeRate: rate,
             memo: `رسوم تحويل سند الصرف ${voucherNumber}`,
-            projectId,
-            subProjectId,
           },
         ]
         : []),
@@ -2384,7 +2296,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
         currency,
         exchangeRate: rate,
         memo: `صرف من ${treasury.nameAr}`,
-        projectId,
       },
     ];
 
@@ -2398,8 +2309,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
       narrationAr: `سند صرف ${voucherNumber} للمورد ${vendor.nameAr} من ${treasury.nameAr}`,
       narrationEn: `Payment Voucher ${voucherNumber} to ${vendor.nameEn || vendor.nameAr}`,
       sourceType: "VENDOR_PAYMENT",
-      projectId,
-      subProjectId,
       createdById: input.createdById,
       status: "POSTED",
       skipApprovalCheck: true,
@@ -2429,9 +2338,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
         baseAmount: amountYER,
         referenceNumber: trimmedRef,
         notes: input.notes || null,
-        projectId,
-        subProjectId,
-        acquisitionCycleId,
         costCenterId,
         journalEntryId: je.id,
         qrVerificationHash,
@@ -2509,10 +2415,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
     const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
     if (!customer) throw new Error("CUSTOMER_NOT_FOUND");
 
-    const rawProjId = input.projectId ? String(input.projectId).trim() : "";
-    const project = rawProjId ? await tx.project.findUnique({ where: { id: rawProjId } }) : null;
-    if (rawProjId && !project) throw new Error("PROJECT_NOT_FOUND");
-    const resolvedProjectId = project?.id ?? null;
 
     const invoiceType = input.invoiceType || "INVOICE";
     const isCreditNote = invoiceType === "CREDIT_NOTE";
@@ -2848,7 +2750,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
     const invoiceNumber = await nextSequenceCode(tx, "salesInvoice", "INV", invDate);
     const defaultRevenueCode = isCreditNote
       ? controlAccounts.salesReturnsAccount || "411401"
-      : mapProjectIdToSalesRevenueCode(project?.id);
+      : "411101";
     const revenueAccount = await resolveOrCreatePostingAccountTx(tx, {
       accountId: isCreditNote ? null : input.revenueAccountId,
       accountCode: isCreditNote ? controlAccounts.salesReturnsAccount || "411401" : input.revenueAccountCode,
@@ -2857,7 +2759,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
       userId: input.createdById,
     });
 
-    const costCenterId = input.costCenterId ?? project?.costCenterId ?? customer.costCenterId ?? null;
+    const costCenterId = input.costCenterId ?? customer.costCenterId ?? null;
     const invLines: JournalLineInput[] = [];
 
     if (!isCreditNote) {
@@ -2867,9 +2769,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         currency,
         exchangeRate: rate,
         memo: `ذمة مدينة - ${customer.nameAr}`,
-        projectId: resolvedProjectId,
-        subProjectId: input.subProjectId ?? null,
-        harvestCycleId: input.harvestCycleId ?? null,
       });
       let whtRecAccountId: string | null = null;
       if (whtAmount > 0.005) {
@@ -2888,9 +2787,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           currency,
           exchangeRate: rate,
           memo: `ضريبة مستقطعة لدى العميل - ${invoiceNumber}`,
-          projectId: resolvedProjectId,
-          subProjectId: input.subProjectId ?? null,
-          harvestCycleId: input.harvestCycleId ?? null,
         });
       }
       invLines.push({
@@ -2898,10 +2794,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         credit: netAmount,
         currency,
         exchangeRate: rate,
-        memo: input.notes || (project ? `إيراد مبيعات ${project.nameAr}` : `إيراد مبيعات - ${customer.nameAr}`),
-        projectId: resolvedProjectId,
-        subProjectId: input.subProjectId ?? null,
-        harvestCycleId: input.harvestCycleId ?? null,
+        memo: input.notes || (`إيراد مبيعات - ${customer.nameAr}`),
       });
       for (const [sVatCode, amt] of salesVatByAccount.entries()) {
         if (amt > 0.005) {
@@ -2911,9 +2804,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
             currency,
             exchangeRate: rate,
             memo: `ضريبة مخرجات مبيعات - ${invoiceNumber}`,
-            projectId: resolvedProjectId,
-            subProjectId: input.subProjectId ?? null,
-            harvestCycleId: input.harvestCycleId ?? null,
           });
         }
       }
@@ -2935,9 +2825,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         currency,
         exchangeRate: rate,
         memo: input.notes || `مردودات / إشعار دائن مبيعات ${invoiceNumber}`,
-        projectId: resolvedProjectId,
-        subProjectId: input.subProjectId ?? null,
-        harvestCycleId: input.harvestCycleId ?? null,
       });
       for (const [sVatCode, amt] of salesVatByAccount.entries()) {
         if (amt > 0.005) {
@@ -2947,9 +2834,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
             currency,
             exchangeRate: rate,
             memo: `عكس ضريبة مخرجات - ${invoiceNumber}`,
-            projectId: resolvedProjectId,
-            subProjectId: input.subProjectId ?? null,
-            harvestCycleId: input.harvestCycleId ?? null,
           });
         }
       }
@@ -2960,9 +2844,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           currency,
           exchangeRate: rate,
           memo: `عكس ضريبة مستقطعة لدى العميل - ${invoiceNumber}`,
-          projectId: resolvedProjectId,
-          subProjectId: input.subProjectId ?? null,
-          harvestCycleId: input.harvestCycleId ?? null,
         });
       }
       invLines.push({
@@ -2971,9 +2852,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         currency,
         exchangeRate: rate,
         memo: `تخفيض ذمة عميل (إشعار دائن) - ${customer.nameAr}`,
-        projectId: resolvedProjectId,
-        subProjectId: input.subProjectId ?? null,
-        harvestCycleId: input.harvestCycleId ?? null,
       });
     }
 
@@ -2982,11 +2860,9 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
       date: invDate,
       costCenterId,
       reference: invoiceNumber,
-      narrationAr: `${isCreditNote ? "إشعار دائن مبيعات" : invoiceType === "DEBIT_NOTE" ? "إشعار مدين مبيعات" : "فاتورة مبيعات"} ${invoiceNumber} للعميل ${customer.nameAr}${project ? ` (${project.nameAr})` : ""}`,
+      narrationAr: `${isCreditNote ? "إشعار دائن مبيعات" : invoiceType === "DEBIT_NOTE" ? "إشعار مدين مبيعات" : "فاتورة مبيعات"} ${invoiceNumber} للعميل ${customer.nameAr}`,
       narrationEn: `Sales ${invoiceType} ${invoiceNumber} - ${customer.nameEn || customer.nameAr}`,
       sourceType: "SALES_INVOICE",
-      projectId: resolvedProjectId,
-      subProjectId: input.subProjectId ?? null,
       createdById: input.createdById,
       status: "POSTED",
       skipApprovalCheck: true,
@@ -3034,9 +2910,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         revenueAccountCode: revenueAccount.code,
         treasuryAccountId: input.treasuryAccountId ?? null,
         customerId: customer.id,
-        projectId: resolvedProjectId,
-        subProjectId: input.subProjectId ?? null,
-        harvestCycleId: input.harvestCycleId ?? null,
         date: invDate,
         dueDate: input.dueDate ? new Date(input.dueDate) : invDate,
         subTotal: netAmount,
@@ -3058,7 +2931,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         qrVerificationHash,
         ...(preparedItems.length > 0 ? { items: { create: preparedItems } } : {}),
       },
-      include: { customer: true, project: true, harvestCycle: true, items: true },
+      include: { customer: true, items: true },
     });
 
     await tx.journalEntry.update({ where: { id: je.id }, data: { sourceId: invoice.id } });
@@ -3230,7 +3103,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
               movementType: "SALE_OUT",
               referenceType: "INVOICE",
               referenceId: invoiceNumber,
-              projectId: resolvedProjectId,
               costCenterId,
               date: invDate,
               postGl: false,
@@ -3246,8 +3118,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
                   ? { accountId: itemRec.cogsAccountId }
                   : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
                 debit: consumed.totalCost,
-                projectId: resolvedProjectId,
-                subProjectId: input.subProjectId ?? null,
                 memo: `تكلفة مبيعات ${itemRec.nameAr} (${invoiceNumber})`,
               });
               cogsGlLines.push({
@@ -3260,8 +3130,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
                         : controlAccounts.inventoryAssetAccount || "113101",
                   }),
                 credit: consumed.totalCost,
-                projectId: resolvedProjectId,
-                subProjectId: input.subProjectId ?? null,
                 memo: `تخفيض مخزون ${itemRec.nameAr} (${invoiceNumber})`,
               });
             }
@@ -3276,8 +3144,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
               narrationAr: `تكلفة مبيعات المخزون - ${invoiceNumber}`,
               narrationEn: `Inventory COGS - ${invoiceNumber}`,
               sourceType: "SALES_INVOICE",
-              projectId: resolvedProjectId,
-              subProjectId: input.subProjectId ?? null,
               createdById: input.createdById,
               status: "POSTED",
               skipApprovalCheck: true,
@@ -3341,7 +3207,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
             movementType: "RETURN_IN",
             referenceType: "CREDIT_NOTE",
             referenceId: invoiceNumber,
-            projectId: resolvedProjectId,
             costCenterId,
             notes: `مرتجع مبيعات - إشعار دائن ${invoiceNumber}`,
             date: invDate,
@@ -3364,8 +3229,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
                       : controlAccounts.inventoryAssetAccount || "113101",
                 }),
               debit: restoredCost,
-              projectId: resolvedProjectId,
-              subProjectId: input.subProjectId ?? null,
               memo: `استرداد مخزون مرتجع مبيعات ${itemRec.nameAr} (${invoiceNumber})`,
             });
             returnCogsLines.push({
@@ -3373,8 +3236,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
                 ? { accountId: itemRec.cogsAccountId }
                 : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
               credit: restoredCost,
-              projectId: resolvedProjectId,
-              subProjectId: input.subProjectId ?? null,
               memo: `عكس تكلفة مبيعات لمرتجع ${itemRec.nameAr} (${invoiceNumber})`,
             });
           }
@@ -3389,8 +3250,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
             narrationAr: `عكس تكلفة مبيعات لمرتجع - ${invoiceNumber}`,
             narrationEn: `Inventory COGS Reversal - ${invoiceNumber}`,
             sourceType: "SALES_INVOICE",
-            projectId: resolvedProjectId,
-            subProjectId: input.subProjectId ?? null,
             createdById: input.createdById,
             status: "POSTED",
             skipApprovalCheck: true,
@@ -3424,7 +3283,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
 
     const finalInvoice = await tx.salesInvoice.findUniqueOrThrow({
       where: { id: invoice.id },
-      include: { customer: true, project: true, harvestCycle: true, items: true },
+      include: { customer: true, items: true },
     });
 
     return {
@@ -3468,9 +3327,6 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
     const voucherNumber = await nextSequenceCode(tx, "receiptVoucher", "RV", rcpDate);
     const controlAccounts = await getControlAccountsTx(tx);
 
-    let projectId: string | null = input.projectId ?? null;
-    let subProjectId: string | null = input.subProjectId ?? null;
-    let harvestCycleId: string | null = null;
     let linkedInvCurrency = currency;
     let settledInvForeignAmt = amount;
     let bookedInvRate = rate;
@@ -3570,9 +3426,6 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
         if (toNum(inv.balanceDue) <= 0.005) {
           throw new Error(`INVOICE_ALREADY_PAID: الفاتورة (${inv.invoiceNumber}) محصلة بالكامل مسبقاً.`);
         }
-        projectId = projectId || inv.projectId;
-        subProjectId = subProjectId || inv.subProjectId;
-        harvestCycleId = harvestCycleId || inv.harvestCycleId;
         const iCurr = (inv.currency || "YER").toUpperCase();
         const currentInvSpotRate = await getExchangeRateToYER(tx, iCurr, rcpDate);
         const allocBase = dMul(Number(alloc.amount), rate, 4);
@@ -3616,9 +3469,6 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
               currency: iCurr,
               exchangeRate: invBookedRate,
               memo: `${input.notes || `تحصيل من العميل ${customer.nameAr}`} (${inv.invoiceNumber})`,
-              projectId,
-              subProjectId,
-              harvestCycleId,
             });
           } else {
             arSettlementLines.push({
@@ -3628,9 +3478,6 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
               currency: iCurr,
               exchangeRate: effectiveAllocRate,
               memo: `${input.notes || `تحصيل من العميل ${customer.nameAr}`} (${inv.invoiceNumber})`,
-              projectId,
-              subProjectId,
-              harvestCycleId,
             });
           }
         } else {
@@ -3641,9 +3488,6 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
             currency: "YER",
             exchangeRate: 1,
             memo: `${input.notes || `تحصيل من العميل ${customer.nameAr}`} (${inv.invoiceNumber})`,
-            projectId,
-            subProjectId,
-            harvestCycleId,
           });
         }
 
@@ -3670,9 +3514,6 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
         currency,
         exchangeRate: rate,
         memo: input.notes || `دفعة مقدمة من العميل تحت الحساب ${customer.nameAr}`,
-        projectId,
-        subProjectId,
-        harvestCycleId,
       });
     }
 
@@ -3701,9 +3542,6 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
         currency: "YER",
         exchangeRate: 1,
         memo: `أرباح فروق عملة محققة لسند القبض ${voucherNumber}`,
-        projectId,
-        subProjectId,
-        harvestCycleId,
       };
     } else if (netFxDelta < -0.005) {
       const fxLossAcc = await ensureControlAccountTx(tx, fxLossCode, {
@@ -3718,9 +3556,6 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
         currency: "YER",
         exchangeRate: 1,
         memo: `خسائر فروق عملة محققة لسند القبض ${voucherNumber}`,
-        projectId,
-        subProjectId,
-        harvestCycleId,
       };
     }
 
@@ -3734,8 +3569,6 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
       narrationAr: `سند قبض ${voucherNumber} من العميل ${customer.nameAr} إلى ${treasury.nameAr}`,
       narrationEn: `Receipt Voucher ${voucherNumber} from ${customer.nameEn || customer.nameAr}`,
       sourceType: "CUSTOMER_RECEIPT",
-      projectId,
-      subProjectId,
       createdById: input.createdById,
       status: "POSTED",
       skipApprovalCheck: true,
@@ -3746,9 +3579,6 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
           currency,
           exchangeRate: rate,
           memo: `توريد إلى ${treasury.nameAr}`,
-          projectId,
-          subProjectId,
-          harvestCycleId,
         },
         ...(fxLine ? [fxLine] : []),
         ...arSettlementLines,
@@ -3771,7 +3601,6 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
         allocationsJson: allocList.length > 0 ? JSON.stringify(allocList) : null,
         unappliedAmount,
         treasuryId: treasury.id,
-        subProjectId,
         amount,
         currency,
         currencyCode: currency,
@@ -3842,9 +3671,6 @@ export async function postOperatingExpenseJournalTx(
   tx: Prisma.TransactionClient,
   input: {
     expenseId: string;
-    projectId: string;
-    subProjectId?: string | null;
-    harvestCycleId?: string | null;
     category: string;
     subType: string;
     totalAmount: number;
@@ -3887,14 +3713,11 @@ export async function postOperatingExpenseJournalTx(
     (await tx.treasuryAccount.findFirst({ where: { isDefaultPayments: true, isActive: true } }));
 
   const creditAccountId = targetTreasury?.accountId;
-  const expProject = await tx.project.findUnique({ where: { id: input.projectId }, select: { costCenterId: true } });
-
-  await checkBudgetAvailabilityTx(tx, {
+await checkBudgetAvailabilityTx(tx, {
     accountId: debitAccount.id,
     date: expDate,
     proposedBaseAmount: taxBreak.netAmount,
-    costCenterId: expProject?.costCenterId ?? null,
-    projectId: input.projectId,
+    costCenterId: null,
     overrideBudget: input.overrideBudget,
     actorUserId: input.createdById,
   });
@@ -3903,9 +3726,6 @@ export async function postOperatingExpenseJournalTx(
     {
       accountId: debitAccount.id,
       debit: taxBreak.netAmount,
-      projectId: input.projectId,
-      subProjectId: input.subProjectId ?? null,
-      harvestCycleId: input.harvestCycleId ?? null,
       memo: input.subType,
     },
     ...(taxBreak.taxAmount > 0.005
@@ -3913,9 +3733,6 @@ export async function postOperatingExpenseJournalTx(
         {
           accountCode: taxBreak.purchaseTaxAccountCode || controlAccounts.taxReceivableAccount || "114301",
           debit: taxBreak.taxAmount,
-          projectId: input.projectId,
-          subProjectId: input.subProjectId ?? null,
-          harvestCycleId: input.harvestCycleId ?? null,
           memo: `ضريبة مدخلات مصروف - ${input.subType}`,
         },
       ]
@@ -3925,9 +3742,6 @@ export async function postOperatingExpenseJournalTx(
         {
           accountCode: taxBreak.whtAccountCode || controlAccounts.whtPayableAccount || "214201",
           credit: taxBreak.whtAmount,
-          projectId: input.projectId,
-          subProjectId: input.subProjectId ?? null,
-          harvestCycleId: input.harvestCycleId ?? null,
           memo: `ضريبة استقطاع مصروف - ${input.subType}`,
         },
       ]
@@ -3937,24 +3751,19 @@ export async function postOperatingExpenseJournalTx(
         ? { accountId: creditAccountId }
         : { accountCode: controlAccounts.cashAccount || "111101" }),
       credit: taxBreak.payableAfterWht,
-      projectId: input.projectId,
-      subProjectId: input.subProjectId ?? null,
-      harvestCycleId: input.harvestCycleId ?? null,
       memo: `صرف نقدي - ${input.subType}`,
     },
   ];
 
   let je = await postJournalEntry({
     tx,
-    costCenterId: expProject?.costCenterId ?? null,
+    costCenterId: null,
     date: expDate,
     reference: `EXP-${input.expenseId.slice(-6).toUpperCase()}`,
     narrationAr: `مصروف تشغيلي (${input.category}): ${input.subType}`,
     narrationEn: `Operating Expense (${input.category})`,
     sourceType: "EXPENSE",
     sourceId: input.expenseId,
-    projectId: input.projectId,
-    subProjectId: input.subProjectId ?? null,
     createdById: input.createdById,
     skipApprovalCheck: true,
     lines: expLines,
@@ -4018,9 +3827,6 @@ export async function postWorkerWageJournalTx(
     wageEntryId: string;
     workerName: string;
     workerAccountId: string;
-    projectId: string;
-    subProjectId?: string | null;
-    harvestCycleId?: string | null;
     totalWage: number;
     creditAmount: number;
     date: string;
@@ -4043,10 +3849,8 @@ export async function postWorkerWageJournalTx(
     fallbackDefaultCode: controlAccounts.directLaborAccount || controlAccounts.cogsAccount || "511101",
     userId: input.createdById,
   });
-
-  const wageProject = await tx.project.findUnique({ where: { id: input.projectId }, select: { costCenterId: true } });
-  const wageWorkerAcc = await tx.account.findUnique({ where: { id: input.workerAccountId }, select: { defaultCostCenterId: true } });
-  const wageCostCenterId = input.costCenterId ?? wageProject?.costCenterId ?? wageWorkerAcc?.defaultCostCenterId ?? null;
+const wageWorkerAcc = await tx.account.findUnique({ where: { id: input.workerAccountId }, select: { defaultCostCenterId: true } });
+  const wageCostCenterId = input.costCenterId ?? wageWorkerAcc?.defaultCostCenterId ?? null;
 
   let accrual = await postJournalEntry({
     tx,
@@ -4057,8 +3861,6 @@ export async function postWorkerWageJournalTx(
     narrationEn: `Worker Wage Accrual: ${input.workerName}`,
     sourceType: "WORKER_ACCRUAL",
     sourceId: input.wageEntryId,
-    projectId: input.projectId,
-    subProjectId: input.subProjectId ?? null,
     createdById: input.createdById,
     skipApprovalCheck: true,
     lines: [
@@ -4066,17 +3868,11 @@ export async function postWorkerWageJournalTx(
         accountId: expenseAccount.id,
         accountCode: expenseAccount.code,
         debit: input.totalWage,
-        projectId: input.projectId,
-        subProjectId: input.subProjectId ?? null,
-        harvestCycleId: input.harvestCycleId ?? null,
         memo: `أجور عمالة مباشرة - ${input.workerName}`,
       },
       {
         accountId: input.workerAccountId,
         credit: input.totalWage,
-        projectId: input.projectId,
-        subProjectId: input.subProjectId ?? null,
-        harvestCycleId: input.harvestCycleId ?? null,
         memo: `مستحق للعامل ${input.workerName}`,
       },
     ],
@@ -4098,17 +3894,12 @@ export async function postWorkerWageJournalTx(
       narrationEn: `Worker Wage Payout: ${input.workerName}`,
       sourceType: "WORKER_PAYOUT",
       sourceId: input.wageEntryId,
-      projectId: input.projectId,
-      subProjectId: input.subProjectId ?? null,
       createdById: input.createdById,
       skipApprovalCheck: true,
       lines: [
         {
           accountId: input.workerAccountId,
           debit: input.creditAmount,
-          projectId: input.projectId,
-          subProjectId: input.subProjectId ?? null,
-          harvestCycleId: input.harvestCycleId ?? null,
           memo: `تسوية مستحقات ${input.workerName}`,
         },
         {
@@ -4116,9 +3907,6 @@ export async function postWorkerWageJournalTx(
             ? { accountId: payoutTreasuryForUpdate.accountId }
             : { accountCode: controlAccounts.cashAccount || "111101" }),
           credit: input.creditAmount,
-          projectId: input.projectId,
-          subProjectId: input.subProjectId ?? null,
-          harvestCycleId: input.harvestCycleId ?? null,
           memo: `صرف نقدي للعامل ${input.workerName}`,
         },
       ],
@@ -4676,8 +4464,6 @@ function buildPostedLineWhere(filters: FinancialReportFilters): Prisma.JournalEn
   }
 
   return {
-    ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
-    ...(filters.subProjectId && filters.subProjectId !== "ALL" ? { subProjectId: filters.subProjectId } : {}),
     ...(filters.costCenterId && filters.costCenterId !== "ALL" ? { costCenterId: filters.costCenterId } : {}),
     journalEntry: {
       status: "POSTED",
@@ -4865,106 +4651,8 @@ export async function generateFinancialReports(
     !filters.fromDate && !filters.includeYearEndClosing && bsFromDate
       ? { ...scopedFilters, fromDate: bsFromDate, includeYearEndClosing: false }
       : scopedFilters;
-
-  // Per-project P&L and Budget Variance
-  const projects = await db.project.findMany({
-    orderBy: { code: "asc" },
-    include: { subProjects: true, harvestCycles: true },
-  });
-
-  const postedLinesWithAccount = await db.journalEntryLine.findMany({
-    where: buildPostedLineWhere(effectivePnlFilters),
-    include: { account: { select: { type: true, code: true } } },
-  });
-
-  const projectBreakdown = projects.map((proj) => {
-    const pLines = postedLinesWithAccount.filter((l) => l.projectId === proj.id);
-    const rev = round4(
-      pLines
-        .filter((l) => l.account.type === "REVENUE")
-        .reduce((s, l) => dAdd(s, dSub(toNum(l.creditBase), toNum(l.debitBase)), 4), 0)
-    );
-    const cogs = round4(
-      pLines
-        .filter((l) => l.account.type === "EXPENSE" && l.account.code.startsWith("51"))
-        .reduce((s, l) => dAdd(s, dSub(toNum(l.debitBase), toNum(l.creditBase)), 4), 0)
-    );
-    const opex = round4(
-      pLines
-        .filter((l) => l.account.type === "EXPENSE" && !l.account.code.startsWith("51"))
-        .reduce((s, l) => dAdd(s, dSub(toNum(l.debitBase), toNum(l.creditBase)), 4), 0)
-    );
-    const actualCost = round4(dAdd(cogs, opex));
-    const budget = round4(toNum(proj.budgetTotal) || toNum(proj.estimatedValue));
-    const variance = round4(dSub(budget, actualCost));
-    const utilizationPct = budget > 0 ? round4(dMul(dDiv(actualCost, budget, 6), 100)) : 0;
-
-    return {
-      projectId: proj.id,
-      code: proj.code,
-      nameAr: proj.nameAr,
-      nameEn: proj.nameEn,
-      budgetTotal: budget,
-      revenue: rev,
-      cogs,
-      operatingExpenses: opex,
-      actualCost,
-      netProfit: round4(dSub(rev, actualCost)),
-      variance,
-      utilizationPct,
-      isOverBudget: actualCost > budget && budget > 0,
-    };
-  });
-
-  const subProjectBreakdown = projects.flatMap((proj) =>
-    proj.subProjects
-      .filter((sp) => !filters.subProjectId || filters.subProjectId === "ALL" || sp.id === filters.subProjectId)
-      .map((sp) => {
-        const spLines = postedLinesWithAccount.filter((l) => l.subProjectId === sp.id);
-        const rev = round4(
-          spLines
-            .filter((l) => l.account.type === "REVENUE")
-            .reduce((s, l) => dAdd(s, dSub(toNum(l.creditBase), toNum(l.debitBase)), 4), 0)
-        );
-        const cogs = round4(
-          spLines
-            .filter((l) => l.account.type === "EXPENSE" && l.account.code.startsWith("51"))
-            .reduce((s, l) => dAdd(s, dSub(toNum(l.debitBase), toNum(l.creditBase)), 4), 0)
-        );
-        const opex = round4(
-          spLines
-            .filter((l) => l.account.type === "EXPENSE" && !l.account.code.startsWith("51"))
-            .reduce((s, l) => dAdd(s, dSub(toNum(l.debitBase), toNum(l.creditBase)), 4), 0)
-        );
-        const actualCost = round4(dAdd(cogs, opex));
-        const budget = round4(toNum(sp.budget) || 0);
-        const variance = round4(dSub(budget, actualCost));
-        const utilizationPct = budget > 0 ? round4(dMul(dDiv(actualCost, budget, 6), 100)) : 0;
-
-        return {
-          subProjectId: sp.id,
-          projectId: proj.id,
-          projectCode: proj.code,
-          projectNameAr: proj.nameAr,
-          code: sp.code,
-          nameAr: sp.nameAr,
-          nameEn: sp.nameEn,
-          budgetTotal: budget,
-          budget,
-          revenue: rev,
-          cogs,
-          operatingExpenses: opex,
-          actualCost,
-          netProfit: round4(dSub(rev, actualCost)),
-          variance,
-          utilizationPct,
-          isOverBudget: actualCost > budget && budget > 0,
-          status: sp.status,
-        };
-      })
-  );
-
-  // Balance Sheet: cumulative up to toDate (ignores fromDate), anchored ONLY at latest fiscal-year rollover OPENING entry <= toDate
+  void effectivePnlFilters;
+// Balance Sheet: cumulative up to toDate (ignores fromDate), anchored ONLY at latest fiscal-year rollover OPENING entry <= toDate
   const sameAsReportRange = !filters.fromDate && !bsFromDate && !filters.includeYearEndClosing;
   const bsFlat = sameAsReportRange
     ? flat
@@ -5006,8 +4694,6 @@ export async function generateFinancialReports(
     filters: {
       fromDate: filters.fromDate || null,
       toDate: filters.toDate || null,
-      projectId: filters.projectId || "ALL",
-      subProjectId: filters.subProjectId || "ALL",
       maxLevel,
       includeYearEndClosing: Boolean(filters.includeYearEndClosing),
     },
@@ -5048,8 +4734,6 @@ export async function generateFinancialReports(
       totalOtherExpenses,
       totalExpenses,
       netProfit,
-      projectBreakdown,
-      subProjectBreakdown,
     },
     balanceSheet: {
       assetLines: assetAccounts,
@@ -5783,9 +5467,6 @@ export async function reconcileTreasuryAccount(input: {
 }
 
 export interface GenerateAcquisitionBillInput {
-  projectId: string;
-  subProjectId?: string | null;
-  acquisitionCycleId: string;
   vendorId?: string;
   amount?: number;
   currency?: string;
@@ -5800,129 +5481,12 @@ export interface GenerateAcquisitionBillInput {
   tx?: Prisma.TransactionClient;
 }
 
-export async function generateAcquisitionBill(input: GenerateAcquisitionBillInput) {
-  return runAtomic(input.tx, async (tx) => {
-    const project = await tx.project.findUnique({
-      where: { id: input.projectId },
-      include: { ownerVendor: true },
-    });
-    if (!project) throw new Error("PROJECT_NOT_FOUND");
-
-    const cycle = await tx.projectAcquisitionCycle.findUnique({
-      where: { id: input.acquisitionCycleId },
-    });
-    if (!cycle || cycle.projectId !== project.id) {
-      throw new Error("ACQUISITION_CYCLE_NOT_FOUND");
-    }
-
-    const vendorId = input.vendorId || project.vendorId;
-    if (!vendorId) throw new Error("PROJECT_OWNER_VENDOR_REQUIRED");
-
-    const amount = round4(Number(input.amount ?? cycle.contractAmount) || 0);
-    if (amount <= 0) throw new Error("INVALID_ACQUISITION_AMOUNT");
-
-    const currency = (input.currency || cycle.currency || "YER").toUpperCase();
-    const poNumber = await nextSequenceCode(tx, "purchaseOrder", "PO-ACQ");
-    const po = await tx.purchaseOrder.create({
-      data: {
-        poNumber,
-        vendorId,
-        projectId: project.id,
-        subProjectId: input.subProjectId ?? null,
-        acquisitionCycleId: cycle.id,
-        date: input.date ? new Date(input.date) : new Date(),
-        status: "APPROVED",
-        subTotal: amount,
-        taxTotal: 0,
-        grandTotal: amount,
-        currency,
-        notes: input.notes || `أمر توريد واستحواذ: ${cycle.cycleTitle}`,
-        items: {
-          create: [
-            {
-              description: cycle.cycleTitle,
-              unit: "عقد/دورة",
-              quantity: 1,
-              unitPrice: amount,
-              totalPrice: amount,
-            },
-          ],
-        },
-      },
-    });
-
-    const defaultDebitCode = input.capitalizeAsset ? "121101" : "512101";
-
-    const { bill, journalEntry } = await postVendorBill({
-      tx,
-      vendorId,
-      projectId: project.id,
-      subProjectId: input.subProjectId ?? null,
-      purchaseOrderId: po.id,
-      acquisitionCycleId: cycle.id,
-      totalAmount: amount,
-      currency,
-      date: input.date || new Date(),
-      dueDate: input.dueDate ?? cycle.endDate,
-      debitAccountId: input.debitAccountId,
-      debitAccountCode: input.debitAccountCode || defaultDebitCode,
-      customAccount: input.customAccount,
-      notes: input.notes || `استحقاق دورة استحواذ المشروع: ${cycle.cycleTitle}`,
-      createdById: input.createdById,
-    });
-
-    return { purchaseOrder: po, bill, journalEntry };
-  });
-}
-
-export async function postOwnerBatchPayment(input: {
-  projectId: string;
-  acquisitionCycleId?: string | null;
-  vendorId?: string;
-  billId?: string | null;
-  treasuryId: string;
-  amount: number;
-  transferFee?: number;
-  currency?: string;
-  date?: Date | string;
-  referenceNumber?: string;
-  notes?: string;
-  createdById?: string;
-  tx?: Prisma.TransactionClient;
-}) {
-  return runAtomic(input.tx, async (tx) => {
-    const project = await tx.project.findUnique({ where: { id: input.projectId } });
-    if (!project) throw new Error("PROJECT_NOT_FOUND");
-
-    const vendorId = input.vendorId || project.vendorId;
-    if (!vendorId) throw new Error("PROJECT_OWNER_VENDOR_REQUIRED");
-
-    return postVendorPayment({
-      tx,
-      vendorId,
-      billId: input.billId ?? null,
-      projectId: project.id,
-      acquisitionCycleId: input.acquisitionCycleId ?? null,
-      treasuryId: input.treasuryId,
-      amount: input.amount,
-      transferFee: input.transferFee,
-      currency: input.currency,
-      date: input.date,
-      referenceNumber: input.referenceNumber,
-      notes: input.notes || `دفعة مجمعة لصاحب المشروع (${project.nameAr})`,
-      createdById: input.createdById,
-    });
-  });
-}
-
 export async function updateJournalEntry(input: {
   id: string;
   date?: Date | string;
   reference?: string;
   narrationAr?: string;
   narrationEn?: string;
-  projectId?: string | null;
-  subProjectId?: string | null;
   lines?: JournalLineInput[];
   allowLockedAdjustment?: boolean;
   createdById?: string;
@@ -5968,8 +5532,7 @@ export async function updateJournalEntry(input: {
         );
       }
       if (
-        (input.projectId !== undefined && input.projectId !== existing.projectId) ||
-        (input.subProjectId !== undefined && input.subProjectId !== existing.subProjectId)
+        false
       ) {
         throw new Error(
           "POSTED_JOURNAL_IMMUTABLE: Cannot modify project or sub-project attribution of a POSTED journal entry in-place."
@@ -5992,9 +5555,6 @@ export async function updateJournalEntry(input: {
     const nextNarrationEn =
       input.narrationEn !== undefined ? input.narrationEn?.trim() || null : existing.narrationEn;
     const nextReference = input.reference !== undefined ? input.reference.trim() : existing.reference;
-    const nextProjectId = input.projectId !== undefined ? input.projectId : existing.projectId;
-    const nextSubProjectId =
-      input.subProjectId !== undefined ? input.subProjectId : existing.subProjectId;
 
     if (input.lines) {
       if (input.lines.length < 2) {
@@ -6017,9 +5577,6 @@ export async function updateJournalEntry(input: {
         baseDebit: number;
         baseCredit: number;
         memo: string;
-        projectId: string | null;
-        subProjectId: string | null;
-        harvestCycleId: string | null;
         costCenterId: string | null;
       }> = [];
 
@@ -6095,9 +5652,6 @@ export async function updateJournalEntry(input: {
           baseDebit: debitBase,
           baseCredit: creditBase,
           memo: line.memo || nextNarrationAr,
-          projectId: line.projectId !== undefined ? line.projectId : nextProjectId,
-          subProjectId: line.subProjectId !== undefined ? line.subProjectId : nextSubProjectId,
-          harvestCycleId: line.harvestCycleId ?? null,
           costCenterId: resolvedCostCenterId ?? null,
         });
       }
@@ -6148,8 +5702,6 @@ export async function updateJournalEntry(input: {
         reference: nextReference,
         narrationAr: nextNarrationAr,
         narrationEn: nextNarrationEn,
-        projectId: nextProjectId,
-        subProjectId: nextSubProjectId,
       },
       include: {
         lines: { include: { account: true } },
@@ -6198,8 +5750,6 @@ export async function updateJournalEntry(input: {
 
 export async function updateOperatingExpenseAtomic(input: {
   id: string;
-  projectId?: string;
-  subProjectId?: string | null;
   harvestName?: string;
   category?: string;
   subType?: string;
@@ -6222,19 +5772,8 @@ export async function updateOperatingExpenseAtomic(input: {
 
     await assertCommercialPostingDateOpenTx(tx, existing.expenseDate);
 
-    const nextProjectId = input.projectId?.trim() || existing.projectId;
-    const nextSubProjectId =
-      input.subProjectId !== undefined
-        ? input.subProjectId
-          ? input.subProjectId.trim()
-          : null
-        : existing.subProjectId;
     const nextHarvest = input.harvestName?.trim() || existing.harvestName;
-    const nextCycle = await tx.harvestCycle.findFirst({
-      where: { projectId: nextProjectId, name: nextHarvest },
-    });
-
-    const nextCategory = input.category?.trim() || existing.category;
+const nextCategory = input.category?.trim() || existing.category;
     const nextSubType = input.subType?.trim() || existing.subType;
     const nextQty = input.quantity !== undefined ? Number(input.quantity) : toNum(existing.quantity);
     const nextUnitPrice =
@@ -6272,9 +5811,6 @@ export async function updateOperatingExpenseAtomic(input: {
     const financialChanged =
       Math.abs(nextGrossTotal - toNum(existing.totalAmount)) > 0.005 ||
       nextCategory !== existing.category ||
-      nextProjectId !== existing.projectId ||
-      nextSubProjectId !== existing.subProjectId ||
-      nextCycle?.id !== existing.harvestCycleId ||
       nextDate !== existing.expenseDate ||
       directionChanged ||
       taxChanged;
@@ -6307,9 +5843,6 @@ export async function updateOperatingExpenseAtomic(input: {
       }
       const je = await postOperatingExpenseJournalTx(tx, {
         expenseId: existing.id,
-        projectId: nextProjectId,
-        subProjectId: nextSubProjectId,
-        harvestCycleId: nextCycle?.id ?? null,
         category: nextCategory,
         subType: nextSubType,
         totalAmount: nextRawTotal,
@@ -6330,9 +5863,6 @@ export async function updateOperatingExpenseAtomic(input: {
     const updated = await tx.operatingExpense.update({
       where: { id: existing.id },
       data: {
-        projectId: nextProjectId,
-        subProjectId: nextSubProjectId,
-        harvestCycleId: nextCycle?.id ?? null,
         harvestName: nextHarvest,
         category: nextCategory,
         subType: nextSubType,
@@ -6374,8 +5904,6 @@ export async function updateOperatingExpenseAtomic(input: {
 
 export async function updateWorkerWageAtomic(input: {
   id: string;
-  projectId?: string;
-  subProjectId?: string | null;
   harvestName?: string;
   name?: string;
   dailyWage?: number;
@@ -6394,19 +5922,8 @@ export async function updateWorkerWageAtomic(input: {
 
     await assertCommercialPostingDateOpenTx(tx, existing.workDate);
 
-    const nextProjectId = input.projectId?.trim() || existing.projectId;
-    const nextSubProjectId =
-      input.subProjectId !== undefined
-        ? input.subProjectId
-          ? input.subProjectId.trim()
-          : null
-        : existing.subProjectId;
     const nextHarvest = input.harvestName?.trim() || existing.harvestName;
-    const nextCycle = await tx.harvestCycle.findFirst({
-      where: { projectId: nextProjectId, name: nextHarvest },
-    });
-
-    const nextName = input.name?.trim() || existing.workerName;
+const nextName = input.name?.trim() || existing.workerName;
     const nextDailyWage =
       input.dailyWage !== undefined ? Number(input.dailyWage) : toNum(existing.dailyWage);
     const nextDays =
@@ -6433,9 +5950,6 @@ export async function updateWorkerWageAtomic(input: {
       Math.abs(nextTotal - toNum(existing.totalWage)) > 0.005 ||
       Math.abs(nextCredit - toNum(existing.creditAmount)) > 0.005 ||
       nextName !== existing.workerName ||
-      nextProjectId !== existing.projectId ||
-      nextSubProjectId !== existing.subProjectId ||
-      nextCycle?.id !== existing.harvestCycleId ||
       nextDate !== existing.workDate;
 
     let nextJournalEntryId = existing.journalEntryId;
@@ -6466,9 +5980,6 @@ export async function updateWorkerWageAtomic(input: {
           wageEntryId: existing.id,
           workerName: worker.name,
           workerAccountId: worker.accountId,
-          projectId: nextProjectId,
-          subProjectId: nextSubProjectId,
-          harvestCycleId: nextCycle?.id ?? null,
           totalWage: nextTotal,
           creditAmount: nextCredit,
           date: nextDate,
@@ -6486,9 +5997,6 @@ export async function updateWorkerWageAtomic(input: {
       data: {
         workerId: worker.id,
         workerName: worker.name,
-        projectId: nextProjectId,
-        subProjectId: nextSubProjectId,
-        harvestCycleId: nextCycle?.id ?? null,
         harvestName: nextHarvest,
         dailyWage: nextDailyWage,
         daysWorked: nextDays,
@@ -6526,8 +6034,6 @@ export async function updateWorkerWageAtomic(input: {
 
 export async function updateSaleTransactionAtomic(input: {
   id: string;
-  projectId?: string | null;
-  subProjectId?: string | null;
   harvestName?: string;
   batch?: string;
   customer?: string;
@@ -6555,24 +6061,8 @@ export async function updateSaleTransactionAtomic(input: {
 
     await assertCommercialPostingDateOpenTx(tx, existing.saleDate);
 
-    const nextProjectId =
-      input.projectId !== undefined
-        ? (input.projectId ? input.projectId.trim() || null : null)
-        : existing.projectId;
-    const nextSubProjectId =
-      input.subProjectId !== undefined
-        ? input.subProjectId
-          ? input.subProjectId.trim()
-          : null
-        : existing.subProjectId;
     const nextHarvest = input.harvestName?.trim() || existing.harvestName;
-    const nextCycle = nextProjectId
-      ? await tx.harvestCycle.findFirst({
-        where: { projectId: nextProjectId, name: nextHarvest },
-      })
-      : null;
-
-    const nextCustomerName = input.customer?.trim() || existing.customerName;
+const nextCustomerName = input.customer?.trim() || existing.customerName;
     const nextPhone = input.phone?.trim() || existing.customerPhone;
     const nextBundles =
       input.bundles !== undefined ? Math.max(0, Math.round(Number(input.bundles) || 0)) : existing.bundlesCount;
@@ -6597,22 +6087,7 @@ export async function updateSaleTransactionAtomic(input: {
     const nextOfficerTitle = input.salesOfficerTitle?.trim() || existing.salesOfficerTitle;
     const nextRevenueCode = input.revenueAccountCode?.trim() || existing.revenueAccountCode;
     const nextTreasuryId = input.treasuryAccountId?.trim() || existing.treasuryAccountId || "t1";
-
-    if (nextBundles > 0 && nextProjectId) {
-      const { validateHarvestStockForSaleTx } = await import("@/lib/harvestStockGuard");
-      await validateHarvestStockForSaleTx(tx, {
-        projectId: nextProjectId,
-        subProjectId: nextSubProjectId,
-        harvestName: nextHarvest,
-        productGrade: nextGrade,
-        requestedBundles: nextBundles,
-        excludeSaleId: existing.id,
-        allowNegativeStock: input.allowNegativeStock,
-        actorRole: input.actorRole,
-      });
-    }
-
-    const customer = await ensureCustomerWithAccountTx(tx, {
+const customer = await ensureCustomerWithAccountTx(tx, {
       name: nextCustomerName,
       phone: nextPhone,
     });
@@ -6621,9 +6096,6 @@ export async function updateSaleTransactionAtomic(input: {
       Math.abs(nextTotal - toNum(existing.totalAmount)) > 0.005 ||
       Math.abs(nextCredit - toNum(existing.creditPaid)) > 0.005 ||
       nextCustomerName !== existing.customerName ||
-      nextProjectId !== existing.projectId ||
-      nextSubProjectId !== existing.subProjectId ||
-      nextCycle?.id !== existing.harvestCycleId ||
       nextDate !== existing.saleDate ||
       nextRevenueCode !== existing.revenueAccountCode ||
       nextTreasuryId !== (existing.treasuryAccountId || "t1");
@@ -6762,9 +6234,6 @@ export async function updateSaleTransactionAtomic(input: {
         const invRes = await postSalesInvoice({
           tx,
           customerId: customer.id,
-          projectId: nextProjectId,
-          subProjectId: nextSubProjectId,
-          harvestCycleId: nextCycle?.id ?? null,
           amount: nextTotal,
           currency: linkedInv?.currency || "YER",
           date: new Date(`${nextDate}T10:00:00Z`),
@@ -6802,8 +6271,6 @@ export async function updateSaleTransactionAtomic(input: {
               tx,
               customerId: customer.id,
               invoiceId: invRes.invoice.id,
-              projectId: nextProjectId,
-              subProjectId: nextSubProjectId,
               treasuryId: nextTreasuryId,
               amount: initialReceiptDelta,
               currency: linkedInv?.currency || "YER",
@@ -6829,9 +6296,6 @@ export async function updateSaleTransactionAtomic(input: {
         salesOfficerTitle: nextOfficerTitle,
         revenueAccountCode: nextRevenueCode,
         treasuryAccountId: nextTreasuryId,
-        projectId: nextProjectId,
-        subProjectId: nextSubProjectId,
-        harvestCycleId: nextCycle?.id ?? null,
         harvestName: nextHarvest,
         saleBatchLabel: nextBatch,
         customerId: customer.id,
@@ -6948,8 +6412,6 @@ export async function applyCustomerDepositToInvoices(input: {
         currency: rCurr,
         exchangeRate: bookedDepositRate,
         memo: `تسوية دفعة مقدمة ${receipt.voucherNumber} على فاتورة ${inv.invoiceNumber}`,
-        projectId: inv.projectId,
-        subProjectId: inv.subProjectId,
         costCenterId: inv.costCenterId ?? receipt.customer.costCenterId ?? null,
       });
       lines.push({
@@ -6959,8 +6421,6 @@ export async function applyCustomerDepositToInvoices(input: {
         currency: invCurr,
         exchangeRate: invBookedRate,
         memo: `تخفيض ذمة العميل ${receipt.customer.nameAr} من دفعة مقدمة ${receipt.voucherNumber}`,
-        projectId: inv.projectId,
-        subProjectId: inv.subProjectId,
         costCenterId: inv.costCenterId ?? receipt.customer.costCenterId ?? null,
       });
 
@@ -7112,8 +6572,6 @@ export async function applyVendorAdvanceToBills(input: {
         currency: bCurr,
         exchangeRate: billBookedRate,
         memo: `تسوية ذمة المورد ${payment.vendor.nameAr} من دفعة مقدمة ${payment.voucherNumber} (${bill.billNumber})`,
-        projectId: bill.projectId,
-        subProjectId: bill.subProjectId,
         costCenterId: bill.costCenterId ?? payment.vendor.costCenterId ?? null,
       });
       lines.push({
@@ -7123,8 +6581,6 @@ export async function applyVendorAdvanceToBills(input: {
         currency: pCurr,
         exchangeRate: bookedAdvRate,
         memo: `إقفال سلفة مورد ${payment.voucherNumber} مقابل ${bill.billNumber}`,
-        projectId: bill.projectId,
-        subProjectId: bill.subProjectId,
         costCenterId: bill.costCenterId ?? payment.vendor.costCenterId ?? null,
       });
 

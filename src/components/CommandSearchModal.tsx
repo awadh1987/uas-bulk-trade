@@ -310,7 +310,7 @@ export function CommandSearchModal({
 
     // Projects (RBAC gated)
     if (canAccessModule(currentUser, "projects")) {
-      for (const p of state.projects) {
+      for (const p of ([] as Array<{ id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; budgetTotal?: number; estimatedValue?: number; harvests: string[]; subProjects?: Array<{ id: string; code?: string; nameAr: string; budget?: number }> }>)) {
         if (
           !q ||
           p.name.toLowerCase().includes(q) ||

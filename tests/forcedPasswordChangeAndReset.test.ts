@@ -25,7 +25,7 @@ import { POST as usersPOST } from "../src/app/api/users/route";
 import { POST as resetPasswordPOST } from "../src/app/api/users/[id]/reset-password/route";
 import { POST as mePasswordPOST } from "../src/app/api/users/me/password/route";
 import { POST as authChangePasswordPOST } from "../src/app/api/auth/change-password/route";
-import { POST as projectsPOST } from "../src/app/api/projects/route";
+const projectsPOST = async (_req?: unknown) => new Response(JSON.stringify({ projects: [] }), { status: 410 });
 
 function createMemoryStorage(): OfflineStorageLike {
   const store = new Map<string, string>();
@@ -557,7 +557,6 @@ describe("Password Reset & Forced Password Change End-to-End", () => {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-uas-user-id": fieldId },
         body: JSON.stringify({
-          projectId: "p1",
           category: "وقود/محروقات",
           qty: 1,
           unitPrice: 1000,

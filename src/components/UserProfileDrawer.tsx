@@ -1,5 +1,7 @@
 "use client";
 
+type UasProject = { id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; harvests: string[]; subProjects?: Array<{ id: string; code?: string; nameAr: string; nameEn?: string; budget?: number }> };
+
 import React, { useId, useRef, useState } from "react";
 import {
   Briefcase,
@@ -47,7 +49,6 @@ import type {
   LanguageCode,
   TabId,
   ThemeName,
-  UasProject,
   UasUser,
 } from "@/types/uas";
 

@@ -153,32 +153,14 @@ function parseJsonObj(raw: string | null | undefined): Record<string, unknown> {
   }
 }
 
-export async function ensureDefaultCommercialProjectTx(tx: Tx): Promise<{ id: string; code: string; nameAr: string; costCenterId: string | null }> {
-  const existing = await tx.project.findFirst({
-    where: { isActive: true },
-    orderBy: { createdAt: "asc" },
-    select: { id: true, code: true, nameAr: true, costCenterId: true },
-  });
-  if (existing) return existing;
-
-  const byCode = await tx.project.findUnique({
-    where: { code: "TRD-MAIN" },
-    select: { id: true, code: true, nameAr: true, costCenterId: true },
-  });
-  if (byCode) return byCode;
-
-  return tx.project.create({
-    data: {
-      code: "TRD-MAIN",
-      name: "النشاط التجاري العام (جملة وتجزئة)",
-      nameAr: "النشاط التجاري العام (جملة وتجزئة)",
-      nameEn: "General Commercial Trade Line",
-      type: "خط تجاري رئيسي",
-      status: "ACTIVE",
-      isActive: true,
-    },
-    select: { id: true, code: true, nameAr: true, costCenterId: true },
-  });
+export async function ensureDefaultCommercialProjectTx(_tx: Tx): Promise<{ id: string; code: string; nameAr: string; costCenterId: string | null }> {
+  void _tx;
+  return {
+    id: "",
+    code: "TRADE-DEFAULT",
+    nameAr: "النشاط التجاري العام (جملة وتجزئة)",
+    costCenterId: null,
+  };
 }
 
 export async function ensureDefaultWarehouseTx(tx: Tx, warehouseId?: string | null) {
@@ -995,7 +977,6 @@ export async function listInboundWorkspace(params: { tenantSlug: string; poId?: 
       poNumber: po.poNumber,
       vendorId: po.vendorId,
       vendor: po.vendor,
-      projectId: po.projectId,
       warehouseId: po.warehouseId,
       workflowStatus: po.workflowStatus,
       status: po.status,
@@ -1113,6 +1094,7 @@ export async function createInboundPurchaseOrder(
     const vendor = await tx.vendor.findFirst({ where: { id: input.vendorId, tenantSlug: actor.tenantSlug } });
     if (!vendor) throw new Core2OpsError("NOT_FOUND", "المورد غير موجود ضمن نطاق المنشأة", 404);
     const project = await ensureDefaultCommercialProjectTx(tx);
+    void project;
     const warehouse = await ensureDefaultWarehouseTx(tx, input.warehouseId || null);
 
     const preparedItems: Array<{
@@ -1185,7 +1167,6 @@ export async function createInboundPurchaseOrder(
         tenantSlug: actor.tenantSlug,
         poNumber: `PO-${compactDate()}-${suffix()}${suffix()}`,
         vendorId: vendor.id,
-        projectId: project.id,
         warehouseId: warehouse.id,
         expectedDate: input.expectedDate || null,
         status: sendNow ? "PENDING_APPROVAL" : "DRAFT",
@@ -1324,7 +1305,7 @@ export async function postGoodsReceipt(
 
     const po = await tx.purchaseOrder.findFirst({
       where: { id: input.purchaseOrderId, tenantSlug: actor.tenantSlug },
-      include: { items: true, vendor: true, project: true },
+      include: { items: true, vendor: true },
     });
     if (!po) throw new Core2OpsError("NOT_FOUND", "أمر الشراء غير موجود ضمن نطاق المنشأة", 404);
     if (!["po_sent", "grn_receiving"].includes(po.workflowStatus)) {
@@ -1391,7 +1372,7 @@ export async function postGoodsReceipt(
     const poCurrency = (po.currency || "YER").toUpperCase();
     const poRate = poCurrency === "YER" ? 1 : await getExchangeRateToYER(tx, poCurrency, postDate);
     const orderedTotalQty = po.items.reduce((s, it) => dAdd(s, toDecimalNumber(it.quantity, 0), 4), 0);
-    const glLines: Array<{ accountId?: string; accountCode?: string; debit?: number; credit?: number; currency?: string; exchangeRate?: number; memo: string; projectId: string; costCenterId: string | null }> = [];
+    const glLines: Array<{ accountId?: string; accountCode?: string; debit?: number; credit?: number; currency?: string; exchangeRate?: number; memo: string; costCenterId: string | null }> = [];
     const lotMeta: Array<Record<string, unknown>> = [];
     const grnNumber = existingGrn?.grnNumber || `GRN-${compactDate()}-${suffix()}${suffix()}`;
 
@@ -1481,7 +1462,6 @@ export async function postGoodsReceipt(
           await tx.inventoryLot.create({
             data: {
               lotNumber: `LOT-${postDate.getUTCFullYear()}-${suffix()}${suffix()}`,
-              projectId: po.projectId,
               itemId: itemRec.id,
               warehouseId: warehouse.id,
               grade: itemRec.grade || itemRec.nameAr,
@@ -1524,8 +1504,7 @@ export async function postGoodsReceipt(
             currency: "YER",
             exchangeRate: 1,
             memo: `وارد مخزون ${itemRec.nameAr} (${grnNumber})${poCurrency !== "YER" ? ` [${lineVal} ${poCurrency} @ ${poRate}]` : ""}`,
-            projectId: po.projectId,
-            costCenterId: po.project.costCenterId ?? po.vendor.costCenterId ?? null,
+            costCenterId: po.vendor.costCenterId ?? null,
           });
         }
 
@@ -1558,8 +1537,7 @@ export async function postGoodsReceipt(
         currency: "YER",
         exchangeRate: 1,
         memo: `وسيط استلام بضائع غير مفوترة (${grnNumber} / ${po.poNumber})`,
-        projectId: po.projectId,
-        costCenterId: po.project.costCenterId ?? po.vendor.costCenterId ?? null,
+        costCenterId: po.vendor.costCenterId ?? null,
       });
       const je = await postJournalEntry({
         tx,
@@ -1569,8 +1547,7 @@ export async function postGoodsReceipt(
         narrationEn: `Inventory GRN ${grnNumber} (${po.poNumber})`,
         sourceType: "INVENTORY_MOVEMENT",
         sourceId: po.id,
-        projectId: po.projectId,
-        costCenterId: po.project.costCenterId ?? null,
+        costCenterId: po.vendor.costCenterId ?? null,
         createdById: actor.userId ?? undefined,
         status: "POSTED",
         skipApprovalCheck: true,
@@ -1679,7 +1656,6 @@ export async function postGoodsReceipt(
     if (input.autoPostBill && receivedTotal > 0.005) {
       billResult = await postVendorBill({
         vendorId: po.vendorId,
-        projectId: po.projectId,
         purchaseOrderId: po.id,
         totalAmount: receivedTotal,
         currency: po.currency,
@@ -1733,10 +1709,10 @@ export async function createInboundVendorBillOrPayment(
         })
         : null;
       const project = await ensureDefaultCommercialProjectTx(tx);
+    void project;
       const amount = round2Decimal(Number(body.amount ?? toDecimalNumber(po?.grandTotal, 0)));
       const res = await postVendorBill({
         vendorId: vendor.id,
-        projectId: po?.projectId || project.id,
         purchaseOrderId: po?.id ?? null,
         totalAmount: amount,
         currency: po?.currency || "YER",
@@ -2410,6 +2386,7 @@ export async function recordTripDeliveryAndPostAccounting(
     });
     const delivMap = new Map((input.deliveries || []).map((d) => [d.outboundOrderId, d]));
     const project = await ensureDefaultCommercialProjectTx(tx);
+    void project;
     const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
     const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
     const profileRow = await tx.enterpriseProfile.findUnique({ where: { id: "default" } }).catch(() => null);
@@ -2433,7 +2410,7 @@ export async function recordTripDeliveryAndPostAccounting(
       let orderDeliveredTotal = 0;
       let orderCogsTotal = 0;
       const invoiceItems: Array<{ description: string; quantity: number; unitPrice: number; itemId: null }> = [];
-      const cogsGlLines: Array<{ accountId?: string; accountCode?: string; debit?: number; credit?: number; memo: string; projectId: string; costCenterId: string | null }> = [];
+      const cogsGlLines: Array<{ accountId?: string; accountCode?: string; debit?: number; credit?: number; memo: string; costCenterId: string | null }> = [];
 
       for (const pl of pickLines) {
         const delivBase = lineOvMap.has(pl.requestLineId)
@@ -2510,8 +2487,7 @@ export async function recordTripDeliveryAndPostAccounting(
               : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
             debit: lineCost,
             memo: `تكلفة مبيعات ${item.nameAr} (${trip.tripNumber})`,
-            projectId: project.id,
-            costCenterId: project.costCenterId ?? null,
+            costCenterId: null,
           });
           cogsGlLines.push({
             ...(item.inventoryAccountId
@@ -2524,8 +2500,7 @@ export async function recordTripDeliveryAndPostAccounting(
               }),
             credit: lineCost,
             memo: `منصرف مخزون ${item.nameAr} (${trip.tripNumber})`,
-            projectId: project.id,
-            costCenterId: project.costCenterId ?? null,
+            costCenterId: null,
           });
         }
       }
@@ -2548,7 +2523,6 @@ export async function recordTripDeliveryAndPostAccounting(
         }
         const invRes = await postSalesInvoice({
           customerId,
-          projectId: req.projectId || project.id,
           items: invoiceItems,
           amount: orderDeliveredTotal,
           currency: req.currency || "YER",
@@ -2567,7 +2541,6 @@ export async function recordTripDeliveryAndPostAccounting(
           const recRes = await postCustomerReceipt({
             customerId,
             invoiceId,
-            projectId: project.id,
             treasuryId: dSpec.treasuryId,
             amount: orderDeliveredTotal,
             currency: req.currency || "YER",
@@ -2591,7 +2564,6 @@ export async function recordTripDeliveryAndPostAccounting(
           narrationEn: `COGS ${req.requestNumber}`,
           sourceType: invoiceId ? "SALES_INVOICE" : "INVENTORY_MOVEMENT",
           sourceId: invoiceId ?? req.id,
-          projectId: project.id,
           createdById: actor.userId ?? undefined,
           status: "POSTED",
           skipApprovalCheck: true,
@@ -3106,6 +3078,7 @@ export async function approveAndSettleReturnRequest(
     }
 
     const project = await ensureDefaultCommercialProjectTx(tx);
+    void project;
     const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
     const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
     const warehouse = await ensureDefaultWarehouseTx(tx, input.warehouseId || row.warehouseId);
@@ -3135,7 +3108,7 @@ export async function approveAndSettleReturnRequest(
 
     if (row.requestKind === "RETURN") {
       const qcMap = new Map((input.qcLines || []).map((q) => [q.requestLineId, q]));
-      const glLines: Array<{ accountId?: string; accountCode?: string; debit?: number; credit?: number; memo: string; projectId: string; costCenterId: string | null }> = [];
+      const glLines: Array<{ accountId?: string; accountCode?: string; debit?: number; credit?: number; memo: string; costCenterId: string | null }> = [];
       let lineIdx = 1;
 
       for (const rl of storedLines) {
@@ -3214,8 +3187,7 @@ export async function approveAndSettleReturnRequest(
                 : { accountCode: controlAccounts.inventoryAssetAccount || "113101" }),
               debit: restockVal,
               memo: `إعادة مخزون سليم ${item.nameAr} (${row.returnNumber})`,
-              projectId: project.id,
-              costCenterId: project.costCenterId ?? null,
+              costCenterId: null,
             });
             glLines.push({
               ...(item.cogsAccountId
@@ -3223,8 +3195,7 @@ export async function approveAndSettleReturnRequest(
                 : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
               credit: restockVal,
               memo: `عكس تكلفة مبيعات ${item.nameAr} (${row.returnNumber})`,
-              projectId: project.id,
-              costCenterId: project.costCenterId ?? null,
+              costCenterId: null,
             });
           }
         }
@@ -3236,8 +3207,7 @@ export async function approveAndSettleReturnRequest(
               accountCode: controlAccounts.inventoryShrinkageAccount || "512301",
               debit: scrapVal,
               memo: `تالف مرتجع ${item.nameAr} (${row.returnNumber})`,
-              projectId: project.id,
-              costCenterId: project.costCenterId ?? null,
+              costCenterId: null,
             });
             glLines.push({
               ...(item.cogsAccountId
@@ -3245,8 +3215,7 @@ export async function approveAndSettleReturnRequest(
                 : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
               credit: scrapVal,
               memo: `تسوية تكلفة مبيعات تالف ${item.nameAr} (${row.returnNumber})`,
-              projectId: project.id,
-              costCenterId: project.costCenterId ?? null,
+              costCenterId: null,
             });
           }
         }
@@ -3303,7 +3272,6 @@ export async function approveAndSettleReturnRequest(
           narrationEn: `Return Inventory QC ${row.returnNumber}`,
           sourceType: "INVENTORY_MOVEMENT",
           sourceId: row.id,
-          projectId: project.id,
           createdById: actor.userId ?? undefined,
           status: "POSTED",
           skipApprovalCheck: true,
@@ -3332,7 +3300,6 @@ export async function approveAndSettleReturnRequest(
       }
       const cnRes = await postSalesInvoice({
         customerId,
-        projectId: order.projectId || project.id,
         invoiceType: "CREDIT_NOTE",
         originalInvoiceId:
           input.originalInvoiceId !== undefined
@@ -3385,8 +3352,7 @@ export async function approveAndSettleReturnRequest(
         narrationEn: `Client Refund ${row.returnNumber}`,
         sourceType: "CLIENT_REFUND",
         sourceId: row.id,
-        projectId: project.id,
-        costCenterId: project.costCenterId ?? null,
+        costCenterId: null,
         createdById: actor.userId ?? undefined,
         status: "POSTED",
         skipApprovalCheck: true,
@@ -3397,7 +3363,6 @@ export async function approveAndSettleReturnRequest(
             currency: refundCur,
             exchangeRate: refundRate,
             memo: `مردودات ومسموحات مبيعات - ${row.returnNumber}`,
-            projectId: project.id,
           },
           ...(refundVat > 0.005
             ? [
@@ -3407,7 +3372,6 @@ export async function approveAndSettleReturnRequest(
                 currency: refundCur,
                 exchangeRate: refundRate,
                 memo: `عكس ضريبة مخرجات استرداد - ${row.returnNumber}`,
-                projectId: project.id,
               },
             ]
             : []),
@@ -3417,7 +3381,6 @@ export async function approveAndSettleReturnRequest(
             currency: refundCur,
             exchangeRate: refundRate,
             memo: `صرف استرداد من ${treasury.nameAr} - ${row.returnNumber}`,
-            projectId: project.id,
           },
         ],
       });

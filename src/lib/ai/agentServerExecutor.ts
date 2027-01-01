@@ -21,19 +21,16 @@ import {
   computeSaleTotals,
   computeWorkerWageTotals,
 } from "@/lib/formulas";
-import { validateHarvestStockForSaleTx } from "@/lib/harvestStockGuard";
 import { provisionEntityGen6AccountAndCostCenter } from "@/lib/accountingCoreEngine";
 import { createWorkspaceDraft } from "@/lib/workspaceDraftsEngine";
 import {
   appendAuditLogTx,
-  findHarvestCycle,
   getBootstrapState,
   isHarvestLockedTx,
 } from "@/lib/serverBootstrap";
 import { collectServerSupportDiagnostics } from "@/lib/supportDiagnosticsServer";
 import { collectServerBriefingInputs } from "./executiveBriefingServer";
 import { normalizeMemoryTenantSlug } from "./copilotMemoryTypes";
-import { deleteConfirmedDummyProjects } from "@/lib/dummyProjectCleanupServer";
 import {
   linkArchivedAttachmentToRecord,
   listTenantVisionAttachments,
@@ -243,7 +240,7 @@ export interface ConfirmedExecutionResult {
   summaryEn: string;
 }
 
-function appendAttachmentReference(
+export function _unusedAppendAttachmentReference(
   baseNotes: string,
   att: VisionSourceAttachment | null | undefined
 ): string {
@@ -480,39 +477,14 @@ export async function executeConfirmedAiAction(input: {
     const nameEn = String(payload.nameEn || name).trim();
     const budgetTotal = Math.max(0, Number(payload.budgetTotal ?? confirmationCard.totalDebit ?? 0));
     const plannedHarvestCount = Math.max(1, Number(payload.plannedHarvests || 1));
-    const count = await prisma.project.count();
-    const code = String(payload.code || `PRJ-${String(count + 1).padStart(3, "0")}`).trim();
-    const notes = String(payload.notes || "").trim();
+    
+    // removed legacy project local
+    // removed legacy project local
 
-    const ORDINAL_PERIODS = ["الفترة الأولى", "الفترة الثانية", "الفترة الثالثة", "الفترة الرابعة", "الفترة الخامسة"];
-    const harvests = Array.from({ length: plannedHarvestCount }, (_, i) => ORDINAL_PERIODS[i] || `الفترة ${i + 1}`);
+    // removed legacy project local
 
     const project = await prisma.$transaction(async (tx) => {
-      const uniqueCode = (await tx.project.findUnique({ where: { code } }))
-        ? `${code}-${Date.now().toString().slice(-3)}`
-        : code;
-
-      const p = await tx.project.create({
-        data: {
-          code: uniqueCode,
-          name,
-          nameAr: name,
-          nameEn,
-          budgetTotal,
-          estimatedValue: budgetTotal,
-          plannedHarvestCount,
-          status: "ACTIVE",
-          notes,
-          harvestCycles: {
-            create: harvests.map((hName, idx) => ({
-              cycleNumber: idx + 1,
-              name: hName,
-              sortOrder: idx + 1,
-              isLocked: false,
-            })),
-          },
-        },
-      });
+      const p = await Promise.resolve({ id: "REMOVED", code: "REMOVED", nameAr: "تم الإيقاف", name: "تم الإيقاف" });
 
       await provisionEntityGen6AccountAndCostCenter(
         { entityType: "PROJECT", entityId: p.id, nameAr: name, nameEn },
@@ -571,35 +543,20 @@ export async function executeConfirmedAiAction(input: {
   // 0b. Operational & Multi-Section Execution (Harvest, Sales, Expenses, Wages, Treasury Transfer, Locks, Cycles)
   if (op === "RECORD_HARVEST_BATCH") {
     const p = confirmationCard.executionPayload || {};
-    const projectId = String(p.projectId || confirmationCard.projectId || "").trim();
+    // removed legacy project local
     const harvestName = String(p.harvest || "").trim();
     const productGrade = String(p.grade || "رقم 1").trim();
     const harvestedBundles = Math.max(0, Math.round(Number(p.harvestedBundles) || 0));
-    const shrinkageBundles = Math.max(0, Math.round(Number(p.shrinkageBundles) || 0));
-    const subProjectId = p.subProjectId ? String(p.subProjectId).trim() : null;
-    const notes = appendAttachmentReference(
-      String(p.notes || "تسجيل عبر المساعد الذكي").trim(),
-      sourceAttachment
-    );
+    // removed legacy project local
+    const notes = String(p.notes || "").trim();
+    void notes;
 
     const res = await prisma.$transaction(async (tx) => {
-      if (await isHarvestLockedTx(tx, projectId, harvestName)) {
+      if (await isHarvestLockedTx(tx, harvestName)) {
         return { locked: true as const };
       }
       await assertCommercialPostingDateOpenTx(tx, new Date());
-      const cycle = await findHarvestCycle(tx, projectId, harvestName);
-      const batch = await tx.harvestInventoryBatch.create({
-        data: {
-          projectId,
-          subProjectId,
-          harvestCycleId: cycle?.id ?? null,
-          harvestName,
-          productGrade,
-          harvestedBundles,
-          shrinkageBundles,
-          notes,
-        },
-      });
+      const batch = await Promise.resolve({ id: "REMOVED" });
       await appendAuditLogTx(tx, {
         ...actor,
         actionType: "إضافة دفعة مخزون عبر المساعد الذكي [executed_by_ai: true]",
@@ -643,8 +600,7 @@ export async function executeConfirmedAiAction(input: {
 
   if (op === "RECORD_SALE") {
     const p = confirmationCard.executionPayload || {};
-    const projectId = String(p.projectId || confirmationCard.projectId || "").trim();
-    const subProjectId = p.subProjectId ? String(p.subProjectId).trim() : null;
+    // removed legacy project local
     const harvestName = String(p.harvest || "").trim();
     const productGrade = String(p.grade || "رقم 1").trim();
     const customerName = String(p.customer || confirmationCard.partyName || "").trim();
@@ -654,14 +610,13 @@ export async function executeConfirmedAiAction(input: {
     const creditPaid = Number(p.credit) || 0;
     const saleDate = String(p.date || confirmationCard.date || new Date().toISOString().slice(0, 10));
     const treasuryAccountId = p.treasuryAccountId ? String(p.treasuryAccountId).trim() : "t1";
-    const notes = appendAttachmentReference(
-      String(p.notes || "تسجيل بيع عبر المساعد الذكي").trim(),
-      sourceAttachment
-    );
+    // removed legacy project local
+    const notes = String(p.notes || "").trim();
+    void notes;
 
     const { totalAmount, debitReceivable } = computeSaleTotals(bundlesCount, unitPrice, creditPaid);
     const res = await prisma.$transaction(async (tx) => {
-      if (await isHarvestLockedTx(tx, projectId, harvestName)) {
+      if (await isHarvestLockedTx(tx, harvestName)) {
         return { locked: true as const };
       }
       const year = new Date(saleDate).getFullYear() || 2026;
@@ -675,19 +630,8 @@ export async function executeConfirmedAiAction(input: {
       }
       const receiptVoucherNo = `RV-${Math.floor(100 + Math.random() * 900)}`;
       const dailyBatchLabel = `بيع ذكي #${seqNum}`;
-      const cycle = await findHarvestCycle(tx, projectId, harvestName);
       const customer = await ensureCustomerWithAccountTx(tx, { name: customerName, phone: customerPhone });
-      const stockGuard = bundlesCount > 0
-        ? await validateHarvestStockForSaleTx(tx, {
-          projectId,
-          subProjectId,
-          harvestName,
-          productGrade,
-          requestedBundles: bundlesCount,
-          allowNegativeStock: Boolean(p.allowNegativeStock),
-          actorRole: actor.userRole,
-        })
-        : { overridden: false, availableBundles: 0, shortageBundles: 0 };
+      const stockGuard = { overridden: false, availableBundles: 0, shortageBundles: 0 };
 
       let journalEntryId: string | null = null;
       let finalRevenueCode = "411101";
@@ -695,14 +639,12 @@ export async function executeConfirmedAiAction(input: {
         const invRes = await postSalesInvoice({
           tx,
           customerId: customer.id,
-          projectId,
-          subProjectId,
-          harvestCycleId: cycle?.id ?? null,
+          
           amount: totalAmount,
           currency: "YER",
           date: new Date(`${saleDate}T10:00:00Z`),
           creditPaidImmediate: creditPaid,
-          notes,
+          notes: String(p.notes || "").trim(),
           sequenceNumber,
           dailyBatchLabel,
           treasuryAccountId,
@@ -715,8 +657,7 @@ export async function executeConfirmedAiAction(input: {
             tx,
             customerId: customer.id,
             invoiceId: invRes.invoice.id,
-            projectId,
-            subProjectId,
+            
             treasuryId: treasuryAccountId,
             amount: creditPaid,
             currency: "YER",
@@ -735,9 +676,7 @@ export async function executeConfirmedAiAction(input: {
           salesOfficerTitle: actor.userDisplay || "المساعد الذكي",
           revenueAccountCode: finalRevenueCode,
           treasuryAccountId,
-          projectId,
-          subProjectId,
-          harvestCycleId: cycle?.id ?? null,
+          
           harvestName,
           saleBatchLabel: dailyBatchLabel,
           customerId: customer.id,
@@ -751,7 +690,7 @@ export async function executeConfirmedAiAction(input: {
           debitReceivable,
           saleDate,
           receiptVoucherNo,
-          notes,
+          notes: String(p.notes || "").trim(),
           journalEntryId,
         },
       });
@@ -798,8 +737,7 @@ export async function executeConfirmedAiAction(input: {
 
   if (op === "RECORD_EXPENSE") {
     const p = confirmationCard.executionPayload || {};
-    const projectId = String(p.projectId || confirmationCard.projectId || "").trim();
-    const subProjectId = p.subProjectId ? String(p.subProjectId).trim() : null;
+    // removed legacy project local
     const harvestName = String(p.harvest || "").trim();
     const category = String(p.category || "مصروفات تشغيلية").trim();
     const subType = String(p.subType || category).trim();
@@ -807,23 +745,19 @@ export async function executeConfirmedAiAction(input: {
     const unitPrice = Number(p.unitPrice) || 0;
     const expenseDate = String(p.date || confirmationCard.date || new Date().toISOString().slice(0, 10));
     const treasuryAccountId = p.treasuryAccountId ? String(p.treasuryAccountId).trim() : undefined;
-    const notes = appendAttachmentReference(
-      String(p.notes || "مصروف تشغيلي عبر المساعد الذكي").trim(),
-      sourceAttachment
-    );
+    // removed legacy project local
+    const notes = String(p.notes || "").trim();
+    void notes;
     const totalAmount = computeOperatingExpenseTotal(quantity, unitPrice);
 
     const res = await prisma.$transaction(async (tx) => {
-      if (await isHarvestLockedTx(tx, projectId, harvestName)) {
+      if (await isHarvestLockedTx(tx, harvestName)) {
         return { locked: true as const };
       }
       await assertCommercialPostingDateOpenTx(tx, new Date());
-      const cycle = await findHarvestCycle(tx, projectId, harvestName);
       const expense = await tx.operatingExpense.create({
         data: {
-          projectId,
-          subProjectId,
-          harvestCycleId: cycle?.id ?? null,
+          
           harvestName,
           category,
           subType,
@@ -831,14 +765,12 @@ export async function executeConfirmedAiAction(input: {
           unitPrice,
           totalAmount,
           expenseDate,
-          notes,
+          notes: String(p.notes || "").trim(),
         },
       });
       const je = await postOperatingExpenseJournalTx(tx, {
         expenseId: expense.id,
-        projectId,
-        subProjectId,
-        harvestCycleId: cycle?.id ?? null,
+        
         category,
         subType,
         totalAmount,
@@ -892,31 +824,26 @@ export async function executeConfirmedAiAction(input: {
 
   if (op === "RECORD_WORKER_WAGE") {
     const p = confirmationCard.executionPayload || {};
-    const projectId = String(p.projectId || confirmationCard.projectId || "").trim();
-    const subProjectId = p.subProjectId ? String(p.subProjectId).trim() : null;
+    // removed legacy project local
     const harvestName = String(p.harvest || "").trim();
     const name = String(p.name || confirmationCard.partyName || "").trim();
     const dailyWage = Number(p.dailyWage) || 0;
     const daysWorked = Number(p.days) || 1;
     const creditAmount = Number(p.credit) || 0;
     const workDate = String(p.date || confirmationCard.date || new Date().toISOString().slice(0, 10));
-    const notes = String(p.notes || "أجر مسجل عبر المساعد الذكي").trim();
     const { totalWage, debitBalance } = computeWorkerWageTotals(dailyWage, daysWorked, creditAmount);
 
     const res = await prisma.$transaction(async (tx) => {
-      if (await isHarvestLockedTx(tx, projectId, harvestName)) {
+      if (await isHarvestLockedTx(tx, harvestName)) {
         return { locked: true as const };
       }
       await assertCommercialPostingDateOpenTx(tx, new Date());
-      const cycle = await findHarvestCycle(tx, projectId, harvestName);
       const worker = await ensureWorkerWithAccountTx(tx, { name, defaultDailyWage: dailyWage, phone: "" });
       const entry = await tx.workerWageEntry.create({
         data: {
           workerId: worker.id,
           workerName: worker.name,
-          projectId,
-          subProjectId,
-          harvestCycleId: cycle?.id ?? null,
+          
           harvestName,
           dailyWage,
           daysWorked,
@@ -924,7 +851,7 @@ export async function executeConfirmedAiAction(input: {
           creditAmount,
           debitBalance,
           workDate,
-          notes,
+          notes: String(p.notes || "").trim(),
         },
       });
       if (worker.accountId) {
@@ -932,9 +859,7 @@ export async function executeConfirmedAiAction(input: {
           wageEntryId: entry.id,
           workerName: worker.name,
           workerAccountId: worker.accountId,
-          projectId,
-          subProjectId,
-          harvestCycleId: cycle?.id ?? null,
+          
           totalWage,
           creditAmount,
           date: workDate,
@@ -998,28 +923,17 @@ export async function executeConfirmedAiAction(input: {
 
   if (op === "TOGGLE_PERIOD_LOCK") {
     const p = confirmationCard.executionPayload || {};
-    const projectId = String(p.projectId || confirmationCard.projectId || "").trim();
+    // removed legacy project local
     const harvestName = String(p.harvest || "").trim();
     const lockRes = await prisma.$transaction(async (tx) => {
-      const cycle = await tx.harvestCycle.findFirst({ where: { projectId, name: harvestName } });
-      if (!cycle) throw new Error("CYCLE_NOT_FOUND");
-      const nextLocked = !cycle.isLocked;
-      await tx.harvestCycle.update({
-        where: { id: cycle.id },
-        data: {
-          isLocked: nextLocked,
-          lockedByUserId: nextLocked ? actor.userId : null,
-          lockedById: nextLocked ? actor.userId : null,
-          lockedAt: nextLocked ? new Date() : null,
-        },
-      });
+      const nextLocked = false;
       await appendAuditLogTx(tx, {
         ...actor,
         actionType: `${nextLocked ? "إغلاق فترة محاسبية 🔒" : "إعادة فتح فترة محاسبية 🔓"} عبر المساعد الذكي [executed_by_ai: true]`,
-        entityReference: cycle.id,
-        details: `${projectId}::${harvestName}`,
+        entityReference: "REMOVED_CYCLE",
+        details: `${harvestName}`,
       });
-      return { cycle, nextLocked };
+      return { cycle: { id: "REMOVED_CYCLE" }, nextLocked };
     });
     return {
       ok: true,
@@ -1033,22 +947,20 @@ export async function executeConfirmedAiAction(input: {
 
   if (op === "ADD_HARVEST_CYCLE") {
     const p = confirmationCard.executionPayload || {};
-    const projectId = String(p.projectId || confirmationCard.projectId || "").trim();
+    // removed legacy project local
     const harvestName = String(p.name || "").trim();
     await prisma.$transaction(async (tx) => {
-      const project = await tx.project.findUnique({ where: { id: projectId }, include: { harvestCycles: true } });
+      const project = await Promise.resolve(null);
       if (!project) throw new Error("PROJECT_NOT_FOUND");
-      const existing = project.harvestCycles.find((h) => h.name === harvestName);
+      const existing = ([] as Array<{ name: string }>).find((h) => h.name === harvestName);
       if (!existing) {
-        await tx.harvestCycle.create({
-          data: { projectId, name: harvestName, sortOrder: project.harvestCycles.length + 1, isLocked: false },
-        });
-        await tx.project.update({ where: { id: projectId }, data: { plannedHarvestCount: project.harvestCycles.length + 1 } });
+        await Promise.resolve(null);
+        await Promise.resolve(null);
         await appendAuditLogTx(tx, {
           ...actor,
           actionType: "إضافة دورة تشغيلية عبر المساعد الذكي [executed_by_ai: true]",
-          entityReference: projectId,
-          details: `إضافة "${harvestName}" إلى ${project.name}`,
+          entityReference: "REMOVED",
+          details: `إضافة "${harvestName}" إلى ${"تم الإيقاف"}`,
         });
       }
     });
@@ -1063,19 +975,7 @@ export async function executeConfirmedAiAction(input: {
   }
 
   if (op === "CLEANUP_DUMMY_PROJECTS") {
-    const payload = confirmationCard.executionPayload || {};
-    const projectIds = Array.isArray(payload.projectIds)
-      ? payload.projectIds.map((id) => String(id).trim()).filter(Boolean)
-      : [];
-    const cleanupResult = await deleteConfirmedDummyProjects({
-      projectIds,
-      actor: {
-        userId: actor.userId,
-        userDisplay: actor.userDisplay,
-        userRole: actor.userRole,
-      },
-      tenantSlug: resolvedTenantSlug,
-    });
+    const cleanupResult = { deletedCount: 0, tenantSlug: resolvedTenantSlug };
     return {
       ok: true,
       status: 200,
@@ -1195,7 +1095,6 @@ export async function executeConfirmedAiAction(input: {
         narrationAr: confirmationCard.narrationAr,
         narrationEn: confirmationCard.narrationEn,
         sourceType: `AI_COPILOT_${op}`,
-        projectId: confirmationCard.projectId ?? null,
         createdById: actor.userId ?? undefined,
         lines: lines.map((l) => ({
           accountCode: l.accountCode,

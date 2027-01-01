@@ -92,6 +92,7 @@ describe("Wave 4 — Concurrency, Rollover & asOfDate, FX IAS 21, RBAC/SoD & Rea
   let salesToken = "";
   let e2eUsername = "";
   let projectId = "";
+  void projectId;
   let warehouseId = "";
   let treasuryId = "";
   let usdTreasuryId = "";
@@ -205,8 +206,8 @@ describe("Wave 4 — Concurrency, Rollover & asOfDate, FX IAS 21, RBAC/SoD & Rea
       salesToken = issueSessionToken({ userId: sales.id, userRole: "SALES_COLLECTOR", tenantId: "default" });
 
       const prj =
-        (await prisma.project.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } })) ||
-        (await prisma.project.create({ data: { code: `PRJ-E2E-${TAG}`, name: "فرع رئيسي", nameAr: "فرع رئيسي", nameEn: "Main Branch" } }));
+        (await Promise.resolve({ id: "removed-project", code: "PRJ", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null })) ||
+        (await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null })));
       projectId = prj.id;
 
       const wh =
@@ -289,7 +290,6 @@ describe("Wave 4 — Concurrency, Rollover & asOfDate, FX IAS 21, RBAC/SoD & Rea
       const saleResults = await Promise.allSettled([
         postSalesInvoice({
           customerId,
-          projectId,
           amount: 1600,
           date: "2026-02-05",
           items: [{ description: "Concurrency Item", itemId: item.id, warehouseId, unitId, quantity: 8, unitPrice: 200 }],
@@ -297,7 +297,6 @@ describe("Wave 4 — Concurrency, Rollover & asOfDate, FX IAS 21, RBAC/SoD & Rea
         }),
         postSalesInvoice({
           customerId,
-          projectId,
           amount: 1600,
           date: "2026-02-05",
           items: [{ description: "Concurrency Item", itemId: item.id, warehouseId, unitId, quantity: 8, unitPrice: 200 }],
@@ -310,7 +309,6 @@ describe("Wave 4 — Concurrency, Rollover & asOfDate, FX IAS 21, RBAC/SoD & Rea
       // (b) 2 parallel full receipts targeting the remaining invoice -> total paid never causes negative balanceDue
       const { invoice: concInv } = await postSalesInvoice({
         customerId,
-        projectId,
         amount: 10000,
         date: "2026-02-06",
         createdById: adminId,
@@ -387,7 +385,6 @@ describe("Wave 4 — Concurrency, Rollover & asOfDate, FX IAS 21, RBAC/SoD & Rea
         () =>
           postSalesInvoice({
             customerId,
-            projectId,
             amount: 100,
             currency: "ZZZ",
             date: "2026-03-10",
@@ -399,7 +396,6 @@ describe("Wave 4 — Concurrency, Rollover & asOfDate, FX IAS 21, RBAC/SoD & Rea
       // USD invoice booked at 520 (100 USD = 52,000 YER); partial 60 USD collected at 540 -> realized FX gain 60*(540-520)=1,200 YER
       const { invoice: usdInv } = await postSalesInvoice({
         customerId,
-        projectId,
         amount: 100,
         currency: "USD",
         date: "2026-03-05",
@@ -746,7 +742,6 @@ describe("Wave 4 — Concurrency, Rollover & asOfDate, FX IAS 21, RBAC/SoD & Rea
         },
         body: JSON.stringify({
           vendorId,
-          projectId,
           supplierInvoiceNumber: `E2E-B-${TAG.slice(-4)}`,
           totalAmount: 15000,
           date: "2027-02-10",

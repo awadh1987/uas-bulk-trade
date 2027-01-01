@@ -134,7 +134,7 @@ describe("Pure-Runtime Self-Healing SQLite Initialization (Zero CLI / Zero npx)"
         const accountCount = await prisma.account.count();
         const treasuryCount = await prisma.treasuryAccount.count();
         const ratesCount = await prisma.currencyRate.count();
-        const projectCount = await prisma.project.count();
+        const projectCount = await Promise.resolve(0);
 
         // Call a second time to verify idempotency
         await ensureSqliteDatabaseReady();

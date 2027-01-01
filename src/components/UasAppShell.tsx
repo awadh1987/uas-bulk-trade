@@ -27,7 +27,6 @@ const CoaTreeTab = dynamic(() => import("@/components/CoaTreeTab").then((m) => m
 const FinancialReportsTab = dynamic(() => import("@/components/FinancialReportsTab").then((m) => m.FinancialReportsTab), { ssr: false });
 const GeneralLedgerTab = dynamic(() => import("@/components/GeneralLedgerTab").then((m) => m.GeneralLedgerTab), { ssr: false });
 const ProcurementTab = dynamic(() => import("@/components/ProcurementTab").then((m) => m.ProcurementTab), { ssr: false });
-const ProjectsManagerTab = dynamic(() => import("@/components/ProjectsManagerTab").then((m) => m.ProjectsManagerTab), { ssr: false });
 const SharedDraftsCenterDrawer = dynamic(() => import("@/components/SharedDraftsCenterDrawer").then((m) => m.SharedDraftsCenterDrawer), { ssr: false });
 const ApprovalsCenter = dynamic(() => import("@/components/ApprovalsCenter").then((m) => m.ApprovalsCenter), { ssr: false });
 const UasAiCopilot = dynamic(() => import("@/components/UasAiCopilot").then((m) => m.UasAiCopilot), { ssr: false });
@@ -1186,10 +1185,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
   const dict = getDict(lang, activeTradingSector);
   const sectorTerms = getSectorTerms(activeTradingSector, lang);
 
-  const scopedProjects = useMemo(
-    () => filterAssignedProjects(activeUser, state.projects),
-    [activeUser, state.projects]
-  );
+  const scopedProjects = useMemo(() => [] as Array<{ id: string; code?: string; name: string; nameAr?: string; nameEn?: string; harvests: string[]; subProjects?: Array<{ id: string; code?: string; nameAr: string }> }>, []);
 
   const scopedProjectIdSet = useMemo(
     () => new Set(scopedProjects.map((p) => p.id)),
@@ -1214,16 +1210,15 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
     return proj ? proj.harvests : [];
   }, [scopedProjects, selectedProjectId]);
 
-  const filterList = useCallback(
-    <T extends { projectId: string; harvest: string; subProjectId?: string | null }>(
+  const filterList = useCallback(<T extends { harvest: string }>(
       list: T[]
     ): T[] =>
       list.filter((item) => {
-        if (!scopedProjectIdSet.has(item.projectId)) return false;
+        
         const matchProj =
-          selectedProjectId === "ALL" || item.projectId === selectedProjectId;
+          true;
         const matchSubProj =
-          selectedSubProjectId === "ALL" || item.subProjectId === selectedSubProjectId;
+          true;
         const matchHarv =
           selectedHarvest === "ALL" || item.harvest === selectedHarvest;
         return matchProj && matchSubProj && matchHarv;
@@ -1243,11 +1238,11 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
   const filteredInventoryBatches = useMemo(
     () =>
       state.inventoryBatches.filter((b) => {
-        if (!scopedProjectIdSet.has(b.projectId)) return false;
+        
         const matchProj =
-          selectedProjectId === "ALL" || b.projectId === selectedProjectId;
+          true;
         const matchSubProj =
-          selectedSubProjectId === "ALL" || b.subProjectId === selectedSubProjectId;
+          true;
         const matchHarv =
           selectedHarvest === "ALL" || b.harvest === selectedHarvest;
         return matchProj && matchSubProj && matchHarv;
@@ -1346,7 +1341,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
   }
 
   function openSaleVoucher(s: UasSaleTransaction) {
-    const proj = state.projects.find((p) => p.id === s.projectId);
+    const proj = undefined as { id: string; name: string } | undefined;
     const projName = proj ? proj.name : "";
     const waBrandTitle = state.enterpriseProfile?.whiteLabelEnabled
       ? resolveBrandDisplayName(state.enterpriseProfile, "ar")
@@ -1372,7 +1367,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
   }
 
   function openWorkerVoucher(w: UasWorkerWage) {
-    const proj = state.projects.find((p) => p.id === w.projectId);
+    const proj = undefined as { id: string; name: string } | undefined;
     const projName = proj ? proj.name : "";
     const waBrandTitle = state.enterpriseProfile?.whiteLabelEnabled
       ? resolveBrandDisplayName(state.enterpriseProfile, "ar")
@@ -1624,7 +1619,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
           // Offline mode fallback
         });
     }
-    const allowedProjects = filterAssignedProjects(u, state.projects);
+    const allowedProjects = filterAssignedProjects(u, ([] as Array<{ id: string; code?: string; name: string; nameAr?: string; nameEn?: string; harvests: string[]; subProjects?: Array<{ id: string; code?: string; nameAr: string }> }>));
 
     if (pendingProjectId) {
       const targetId = pendingProjectId;
@@ -1638,8 +1633,8 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
         const uRoleMeta = getRoleMeta(u);
         showToast(
           lang === "ar"
-            ? `تم تسجيل الدخول وتفعيل جذر المشروع: ${targetProj.nameAr || targetProj.name} (${uRoleMeta.labelAr})`
-            : `Signed in as ${u.name} — Activated project: ${targetProj.nameEn || targetProj.name}`
+            ? `تم تسجيل الدخول وتفعيل جذر المشروع: ${targetProj.name} (${uRoleMeta.labelAr})`
+            : `Signed in as ${u.name} — Activated project: ${targetProj.name}`
         );
         return;
       } else {
@@ -1913,7 +1908,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
           onToggleLang={() => setLang((prev) => (prev === "ar" ? "en" : "ar"))}
           onSelectProjectCard={(projectId) => {
             if (currentUser) {
-              const allowedProjects = filterAssignedProjects(currentUser, state.projects);
+              const allowedProjects = filterAssignedProjects(currentUser, ([] as Array<{ id: string; code?: string; name: string; nameAr?: string; nameEn?: string; harvests: string[]; subProjects?: Array<{ id: string; code?: string; nameAr: string }> }>));
               const targetProj = allowedProjects.find((p) => p.id === projectId);
               if (!targetProj) {
                 showToast(
@@ -1928,8 +1923,8 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
               setViewMode("erp");
               showToast(
                 lang === "ar"
-                  ? `تم تفعيل جذر المشروع: ${targetProj.nameAr || targetProj.name}`
-                  : `Activated project root: ${targetProj.nameEn || targetProj.name}`
+                  ? `تم تفعيل جذر المشروع: ${targetProj.name}`
+                  : `Activated project root: ${targetProj.name}`
               );
               return;
             }
@@ -2367,59 +2362,11 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
 
                     {activeTab === "reports" && (
                       <FinancialReportsTab
-                        projects={scopedProjects}
-                        selectedProjectId={selectedProjectId}
-                        selectedSubProjectId={selectedSubProjectId}
                         enterpriseProfile={state.enterpriseProfile}
                         exchangeRates={state.exchangeRates}
                         readOnly={userReadOnly}
                         canManageAssets={!userReadOnly && userCanPost}
                         canApproveReval={!userReadOnly && userCanApprove}
-                        onToast={showToast}
-                      />
-                    )}
-
-                    {activeTab === "projects" && (
-                      <ProjectsManagerTab
-                        projects={scopedProjects}
-                        treasuryAccounts={state.treasuryAccounts}
-                        currentUser={currentUser}
-                        lang={lang}
-                        sector={activeTradingSector}
-                        readOnly={userReadOnly}
-                        canLock={userCanLock}
-                        canApprove={userCanApprove}
-                        canEditRecords={canEdit(currentUser, "projects")}
-                        canEditDate={userCanEditDate}
-                        onAddProject={(payload) =>
-                          runMutation(
-                            "/api/projects",
-                            "POST",
-                            payload,
-                            `مشروع: ${payload.name}`,
-                            `تمت إضافة المشروع بنجاح: ${payload.name}`
-                          )
-                        }
-                        onAddHarvest={(payload) =>
-                          runMutation(
-                            "/api/projects/harvests",
-                            "POST",
-                            payload,
-                            `${sectorTerms.cycleShort}: ${payload.name}`,
-                            "تمت إضافة الدفعة/الدورة بنجاح"
-                          )
-                        }
-                        onTogglePeriodLock={async (key) => {
-                          const nextLocked = !state.lockedPeriods[key];
-                          await runMutation(
-                            "/api/audit/lock",
-                            "POST",
-                            { key },
-                            `قفل فترة ${key}`,
-                            nextLocked ? sectorTerms.lockPeriodToast : sectorTerms.unlockPeriodToast
-                          );
-                        }}
-                        onRefreshState={refreshFromServer}
                         onToast={showToast}
                       />
                     )}
@@ -2609,7 +2556,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                         theme={theme}
                         currentUser={currentUser}
                         users={state.users}
-                        projects={state.projects}
+                        projects={([] as Array<{ id: string; code?: string; name: string; nameAr?: string; nameEn?: string; harvests: string[]; subProjects?: Array<{ id: string; code?: string; nameAr: string }> }>)}
                         offlineQueueCount={offlineQueueCount}
                         onRefreshState={refreshFromServer}
                         readOnly={userReadOnly}
@@ -2891,7 +2838,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
             activeTradingSector={activeTradingSector}
             theme={theme}
             currency={currency}
-            projects={state.projects}
+            projects={([] as Array<{ id: string; code?: string; name: string; nameAr?: string; nameEn?: string; harvests: string[]; subProjects?: Array<{ id: string; code?: string; nameAr: string }> }>)}
             onUserUpdated={(updatedUser) => {
               setCurrentUser(updatedUser);
               if (typeof window !== "undefined") {

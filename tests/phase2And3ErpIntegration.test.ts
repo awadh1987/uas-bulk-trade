@@ -306,16 +306,14 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       assert.equal(lotsBeforeSale.length, 2);
 
       // Sell 15 units @ 300 via postSalesInvoice -> FIFO COGS = (10*100) + (5*200) = 2,000
-      const proj = await prisma.project.create({
-        data: { code: `PRJ-INV-${TEST_TAG}`, name: "مشروع مخزون", nameAr: "مشروع مخزون", nameEn: "Inv Proj" },
-      });
+      const _proj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
+      void _proj;
       const cust = await prisma.$transaction((tx) =>
         ensureCustomerWithAccountTx(tx, { name: `عميل مخزون ${TEST_TAG}`, phone: "770000101" })
       );
 
       const invRes = await postSalesInvoice({
         customerId: cust.id,
-        projectId: proj.id,
         amount: 4500,
         date: "2026-05-10",
         items: [
@@ -358,7 +356,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       const poRes = await poPOST(
         makeReq("/api/procurement/pos", "POST", adminToken, {
           vendorId: vendor.id,
-          projectId: proj.id,
           items: [{ description: item.nameAr, unit: "حبة", quantity: 4, unitPrice: 150 }],
         })
       );
@@ -381,7 +378,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       const billRes = await billsPOST(
         makeReq("/api/procurement/bills", "POST", adminToken, {
           vendorId: vendor.id,
-          projectId: proj.id,
           purchaseOrderId: po.id,
           isInventory: true,
           totalAmount: 600,
@@ -446,9 +442,8 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       assert.equal(reportAfter.trialBalance.totalDebits, 5000);
 
       // 2) Expenses, Workers, Bills, Invoices, and WorkspaceDraft promotion all route to ApprovalsCenter
-      const proj = await prisma.project.create({
-        data: { code: `PRJ-APP-${TEST_TAG}`, name: "مشروع اعتماد", nameAr: "مشروع اعتماد", nameEn: "App Proj" },
-      });
+      const _proj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
+      void _proj;
       await createTreasuryAccount({
         type: "VAULT",
         nameAr: "صندوق الاعتماد",
@@ -461,7 +456,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
 
       const expRes = await expensesPOST(
         makeReq("/api/expenses", "POST", adminToken, {
-          projectId: proj.id,
           harvest: "القطفة 1",
           category: "OTHER",
           subType: "صيانة",
@@ -478,7 +472,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
 
       const wrkRes = await workersPOST(
         makeReq("/api/workers", "POST", adminToken, {
-          projectId: proj.id,
           harvest: "القطفة 1",
           name: `عامل اعتماد ${TEST_TAG}`,
           dailyWage: 3000,
@@ -525,9 +518,8 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
     await runWithTenant(TEST_TENANT, async () => {
       await resetTenantTables();
 
-      const proj = await prisma.project.create({
-        data: { code: `PRJ-CTL-${TEST_TAG}`, name: "مشروع ضوابط", nameAr: "مشروع ضوابط", nameEn: "Controls Proj" },
-      });
+      const _proj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
+      void _proj;
       const tr = await createTreasuryAccount({
         type: "VAULT",
         nameAr: "صندوق التحصيل والضوابط",
@@ -546,7 +538,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
 
       const inv1 = await postSalesInvoice({
         customerId: cust.id,
-        projectId: proj.id,
         amount: 3000,
         date: "2026-05-01",
         dueDate: "2026-05-10",
@@ -556,7 +547,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
         () =>
           postSalesInvoice({
             customerId: cust.id,
-            projectId: proj.id,
             amount: 2500, // 3000 + 2500 = 5500 > 5000 limit
             date: "2026-05-02",
             createdById: adminId,
@@ -567,7 +557,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       // Sales Credit Note reduces original invoice balanceDue -> allowing next sale cleanly
       const cn = await postSalesInvoice({
         customerId: cust.id,
-        projectId: proj.id,
         invoiceType: "CREDIT_NOTE",
         originalInvoiceId: inv1.invoice.id,
         amount: 1000,
@@ -581,7 +570,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       // Multi-Invoice Customer Receipt Allocation
       const inv2 = await postSalesInvoice({
         customerId: cust.id,
-        projectId: proj.id,
         amount: 1500,
         date: "2026-05-04",
         createdById: adminId,
@@ -606,7 +594,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       // 2) POST /api/sales creates ReceiptVoucher WITHOUT duplicate InstallmentVoucher
       const saleRes = await salesPOST(
         makeReq("/api/sales", "POST", adminToken, {
-          projectId: proj.id,
           harvest: "القطفة 1",
           customer: `عميل فوري ${TEST_TAG}`,
           bundles: 2,
@@ -627,7 +614,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       const poRes = await poPOST(
         makeReq("/api/procurement/pos", "POST", adminToken, {
           vendorId: vendor.id,
-          projectId: proj.id,
           items: [{ description: "مستلزمات", unit: "حبة", quantity: 10, unitPrice: 100 }],
         })
       );
@@ -637,7 +623,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       const billNoGrn = await billsPOST(
         makeReq("/api/procurement/bills", "POST", adminToken, {
           vendorId: vendor.id,
-          projectId: proj.id,
           purchaseOrderId: po.id,
           totalAmount: 1000,
         })
@@ -657,7 +642,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       const billOver = await billsPOST(
         makeReq("/api/procurement/bills", "POST", adminToken, {
           vendorId: vendor.id,
-          projectId: proj.id,
           purchaseOrderId: po.id,
           totalAmount: 1200,
         })
@@ -667,7 +651,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       // Matched Bill + Purchase Credit Note + Multi-Bill Payment
       const b1 = await postVendorBill({
         vendorId: vendor.id,
-        projectId: proj.id,
         purchaseOrderId: po.id,
         totalAmount: 1000,
         date: "2026-05-07",
@@ -675,7 +658,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       });
       const b2 = await postVendorBill({
         vendorId: vendor.id,
-        projectId: proj.id,
         totalAmount: 500,
         date: "2026-05-08",
         createdById: adminId,
@@ -794,9 +776,8 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       assert.ok(taxCodes.some((t: { code: string }) => t.code === "VAT15"));
       assert.ok(taxCodes.some((t: { code: string }) => t.code === "WHT2"));
 
-      const proj = await prisma.project.create({
-        data: { code: `PRJ-FIN-${TEST_TAG}`, name: "مشروع تقارير 3", nameAr: "مشروع تقارير 3", nameEn: "Reports P3" },
-      });
+      const _proj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
+      void _proj;
       const tr = await createTreasuryAccount({
         type: "VAULT",
         nameAr: "صندوق التقارير الشاملة",
@@ -829,7 +810,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       // Q1 invoice in comparative window
       await postSalesInvoice({
         customerId: cust.id,
-        projectId: proj.id,
         amount: 5000,
         date: "2026-02-15",
         dueDate: "2026-03-01",
@@ -839,7 +819,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       // Q2 Sales Invoice with VAT15 (10,000 net + 1,500 VAT = 11,500 gross)
       const invVat = await postSalesInvoice({
         customerId: cust.id,
-        projectId: proj.id,
         amount: 10000,
         taxCodeId: "VAT15",
         date: "2026-05-10",
@@ -862,7 +841,6 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
       // Vendor Bill with VAT15 + WHT2 (4,000 net + 600 Input VAT - 80 WHT = 4,520 net payable)
       const billVat = await postVendorBill({
         vendorId: vendor.id,
-        projectId: proj.id,
         totalAmount: 4000,
         taxCodeId: "VAT15",
         whtCodeId: "WHT2",

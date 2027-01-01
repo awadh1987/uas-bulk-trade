@@ -969,7 +969,6 @@ export async function executeBankOrWalletPayout(
                 narrationEn: `Inbound Collection Webhook (${provider}) - ${payload.referenceId || dispatchNumber}`,
                 sourceType: "BANK_GATEWAY_COLLECTION",
                 sourceId: matchedInvoice?.id ?? matchedCustomer?.id ?? dispatchNumber,
-                projectId: matchedInvoice?.projectId ?? null,
                 createdById: validUserId,
                 status: "POSTED",
                 skipApprovalCheck: true,

@@ -62,7 +62,6 @@ export async function openPosShift(input: {
   registerCode?: string;
   warehouseId: string;
   treasuryId: string;
-  projectId: string;
   costCenterId?: string | null;
   cashierUserId: string;
   cashierName: string;
@@ -85,7 +84,6 @@ export async function openPosShift(input: {
 
     await tx.warehouse.findUniqueOrThrow({ where: { id: input.warehouseId } });
     await tx.treasuryAccount.findUniqueOrThrow({ where: { id: input.treasuryId } });
-    await tx.project.findUniqueOrThrow({ where: { id: input.projectId } });
 
     const count = await tx.posShift.count();
     const shiftNumber = `POS-${new Date().getUTCFullYear()}-${String(count + 1).padStart(4, "0")}-${crypto
@@ -100,7 +98,6 @@ export async function openPosShift(input: {
         registerCode,
         warehouseId: input.warehouseId,
         treasuryId: input.treasuryId,
-        projectId: input.projectId,
         costCenterId: input.costCenterId || null,
         cashierUserId: input.cashierUserId,
         cashierName: input.cashierName,
@@ -170,7 +167,6 @@ export async function recordPosShiftTransaction(input: {
         movementType: "SALE_OUT",
         referenceType: "POS_SHIFT",
         referenceId: shift.shiftNumber,
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         postGl: false,
       });
@@ -198,7 +194,6 @@ export async function recordPosShiftTransaction(input: {
         movementType: "RETURN_IN",
         referenceType: "POS_SHIFT",
         referenceId: shift.shiftNumber,
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         postGl: false,
       });
@@ -352,7 +347,6 @@ export async function closePosShiftAndPostZReport(input: {
       lines.push({
         accountId: treasury.accountId,
         debit: netDrawerCashDelta,
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         memo: `صافي متحصلات صندوق POS (${shift.shiftNumber})`,
       });
@@ -360,7 +354,6 @@ export async function closePosShiftAndPostZReport(input: {
       lines.push({
         accountId: treasury.accountId,
         credit: Math.abs(netDrawerCashDelta),
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         memo: `صافي مسحوبات/مرتجعات صندوق POS (${shift.shiftNumber})`,
       });
@@ -375,7 +368,6 @@ export async function closePosShiftAndPostZReport(input: {
       lines.push({
         accountId: bankAcc.id,
         debit: cardSales,
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         memo: `مبيعات البطاقة والمحافظ الإلكترونية (${shift.shiftNumber})`,
       });
@@ -387,7 +379,6 @@ export async function closePosShiftAndPostZReport(input: {
       lines.push({
         accountId: bankAcc.id,
         credit: Math.abs(cardSales),
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         memo: `مرتجعات البطاقة والمحافظ الإلكترونية (${shift.shiftNumber})`,
       });
@@ -402,7 +393,6 @@ export async function closePosShiftAndPostZReport(input: {
       lines.push({
         accountId: retAcc.id,
         debit: round4(grossReturnsExTax),
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         memo: `مردودات مبيعات نقطة البيع (${shift.shiftNumber})`,
       });
@@ -414,7 +404,6 @@ export async function closePosShiftAndPostZReport(input: {
       lines.push({
         accountId: floatAcc.id,
         credit: cashIn,
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         memo: `تغذية نقدية لدرج الكاشير (${shift.shiftNumber})`,
       });
@@ -424,7 +413,6 @@ export async function closePosShiftAndPostZReport(input: {
       lines.push({
         accountId: floatAcc.id,
         debit: cashOut,
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         memo: `سحوبات نقدية من درج الكاشير (${shift.shiftNumber})`,
       });
@@ -436,7 +424,6 @@ export async function closePosShiftAndPostZReport(input: {
       lines.push({
         accountId: shortAcc.id,
         debit: Math.abs(overShortBase),
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         memo: `عجز صندوق نقطة البيع Z-Report (${shift.shiftNumber})`,
       });
@@ -445,7 +432,6 @@ export async function closePosShiftAndPostZReport(input: {
       lines.push({
         accountId: overAcc.id,
         credit: overShortBase,
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         memo: `فائض صندوق نقطة البيع Z-Report (${shift.shiftNumber})`,
       });
@@ -457,7 +443,6 @@ export async function closePosShiftAndPostZReport(input: {
       lines.push({
         accountId: salesAcc.id,
         credit: round4(grossSalesExTax),
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         memo: `إيراد مبيعات نقطة البيع (${shift.shiftNumber})`,
       });
@@ -469,7 +454,6 @@ export async function closePosShiftAndPostZReport(input: {
       lines.push({
         accountId: vatAcc.id,
         credit: round4(totalNetTax),
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         memo: `ضريبة مبيعات Z-Report (${shift.shiftNumber})`,
       });
@@ -478,7 +462,6 @@ export async function closePosShiftAndPostZReport(input: {
       lines.push({
         accountId: vatAcc.id,
         debit: round4(Math.abs(totalNetTax)),
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         memo: `ضريبة مرتجعات Z-Report (${shift.shiftNumber})`,
       });
@@ -492,14 +475,12 @@ export async function closePosShiftAndPostZReport(input: {
         {
           accountId: cogsAcc.id,
           debit: netCogs,
-          projectId: shift.projectId,
           costCenterId: shift.costCenterId,
           memo: `تكلفة البضاعة المباعة Z-Report (${shift.shiftNumber})`,
         },
         {
           accountId: invAcc.id,
           credit: netCogs,
-          projectId: shift.projectId,
           costCenterId: shift.costCenterId,
           memo: `تخفيض المخزون Z-Report (${shift.shiftNumber})`,
         }
@@ -512,14 +493,12 @@ export async function closePosShiftAndPostZReport(input: {
         {
           accountId: invAcc.id,
           debit: absCogs,
-          projectId: shift.projectId,
           costCenterId: shift.costCenterId,
           memo: `استرداد مخزون مرتجعات Z-Report (${shift.shiftNumber})`,
         },
         {
           accountId: cogsAcc.id,
           credit: absCogs,
-          projectId: shift.projectId,
           costCenterId: shift.costCenterId,
           memo: `عكس تكلفة البضاعة المباعة Z-Report (${shift.shiftNumber})`,
         }
@@ -536,7 +515,6 @@ export async function closePosShiftAndPostZReport(input: {
         narrationEn: `POS Shift Z-Report (${shift.shiftNumber} / ${shift.registerCode})`,
         sourceType: "POS_SHIFT",
         sourceId: shift.id,
-        projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         createdById: input.closedByUserId || shift.cashierUserId,
         status: "POSTED",

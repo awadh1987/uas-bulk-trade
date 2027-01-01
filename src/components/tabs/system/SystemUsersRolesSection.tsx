@@ -1,5 +1,7 @@
 "use client";
 
+type UasProject = { id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; parentProjectId?: string; estimatedValue?: number; plannedHarvests?: number; notes?: string; spentAmount?: number; revenueAmount?: number; harvests: string[]; harvestCycles?: Array<{ id: string; name: string; sortOrder: number; isLocked: boolean }>; subProjects?: Array<{ id: string; code?: string; nameAr: string; nameEn?: string; budget?: number; status?: string; notes?: string }> };
+
 import React, { useId, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { SvgAvatar } from "@/components/SvgAvatar";
@@ -41,7 +43,7 @@ import {
   normalizeRole,
   type GranularActionPermissions,
 } from "@/lib/permissions";
-import type { ErpGroupId, LanguageCode, UasProject, UasUser } from "@/types/uas";
+import type { ErpGroupId, LanguageCode, UasUser } from "@/types/uas";
 import {
   buildActionPermDefinitions,
   buildErpDomains,

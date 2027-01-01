@@ -1,5 +1,7 @@
 "use client";
 
+type UasProject = { id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; harvests: string[]; subProjects?: Array<{ id: string; code?: string; nameAr: string; nameEn?: string; budget?: number }> };
+
 import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
 import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
@@ -40,7 +42,7 @@ import { PhoneContactInput } from "@/components/PhoneContactInput";
 import { TenantClientPortalAdminPanel } from "@/components/portal-admin/TenantClientPortalAdminPanel";
 import { canApprovePortalClients, canEdit, canManageSettings } from "@/lib/permissions";
 import { getSectorTerms, type TradingSectorMode } from "@/lib/sectorTerminology";
-import type { UasEnterpriseProfile, UasProject, UasSaleTransaction, UasUser } from "@/types/uas";
+import type { UasEnterpriseProfile, UasSaleTransaction, UasUser } from "@/types/uas";
 
 interface CustomerMasterItem {
   id: string;
@@ -73,7 +75,7 @@ interface CustomerMasterItem {
 }
 
 interface CustomersTabProps {
-  projects: UasProject[];
+  projects?: UasProject[];
   sales: UasSaleTransaction[];
   allSales: UasSaleTransaction[];
   currentUser?: UasUser;
@@ -94,7 +96,7 @@ interface CustomersTabProps {
 export function buildCustomerStatementPrintSpec(params: {
   selectedCustomer: string;
   visibleRows: UasSaleTransaction[];
-  projects: UasProject[];
+  projects?: UasProject[];
   includeSaleDetails: boolean;
   sector?: TradingSectorMode;
   documentDate?: string;
@@ -103,7 +105,6 @@ export function buildCustomerStatementPrintSpec(params: {
   const {
     selectedCustomer,
     visibleRows,
-    projects,
     includeSaleDetails,
     sector = "COMMERCIAL",
     documentDate,
@@ -175,7 +176,7 @@ export function buildCustomerStatementPrintSpec(params: {
 
   const rows = visibleRows.map((r) => {
     if (includeSaleDetails) {
-      const proj = projects.find((p) => p.id === r.projectId);
+      const proj = undefined as { name: string } | undefined;
       const harvestDisplay = proj ? `${proj.name} — ${r.harvest || ""}` : (r.harvest || "—");
       return {
         date: r.date,
@@ -242,7 +243,7 @@ export function buildCustomerStatementPrintSpec(params: {
 }
 
 export function CustomersTab({
-  projects,
+    projects: _ignoredProjects,
   sales,
   allSales,
   currentUser,
@@ -764,7 +765,6 @@ export function CustomersTab({
                 const spec = buildCustomerStatementPrintSpec({
                   selectedCustomer,
                   visibleRows,
-                  projects,
                   includeSaleDetails,
                   sector,
                   enterpriseProfile,
@@ -1264,7 +1264,7 @@ export function CustomersTab({
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                   {visibleRows.map((s) => {
-                    const proj = projects.find((p) => p.id === s.projectId);
+                    const proj = undefined as { name: string } | undefined;
                     return (
                       <tr key={s.id}>
                         <td className="p-2.5 font-bold">{s.customer}</td>

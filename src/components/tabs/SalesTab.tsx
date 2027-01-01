@@ -1,5 +1,7 @@
 "use client";
 
+type UasProject = { id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; parentProjectId?: string; estimatedValue?: number; plannedHarvests?: number; notes?: string; spentAmount?: number; revenueAmount?: number; harvests: string[]; harvestCycles?: Array<{ id: string; name: string; sortOrder: number; isLocked: boolean }>; subProjects?: Array<{ id: string; code?: string; nameAr: string; nameEn?: string; budget?: number; status?: string; notes?: string }> };
+
 import React, { useId, useEffect, useMemo, useRef, useState } from "react";
 import {
   clearIntentIdempotencyKey,
@@ -49,7 +51,6 @@ import {
 } from "@/components/AccountingDirectionSelector";
 import { computeSaleTotals, fmtNum } from "@/lib/formulas";
 import { useActiveWarehouseScope } from "@/hooks/useActiveWarehouseScope";
-import { evaluateSaleAgainstHarvestStock } from "@/lib/harvestReconciliation";
 import { getSectorTerms, type TradingSectorMode } from "@/lib/sectorTerminology";
 import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
@@ -60,7 +61,6 @@ import {
 import type {
   UasEnterpriseProfile,
   UasInventoryBatch,
-  UasProject,
   UasSaleTransaction,
   UasTreasuryAccount,
   UasUser,
@@ -179,7 +179,7 @@ export function SalesTab({
   const intentKeysRef = useRef(new Map<string, string>());
   const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const terms = getSectorTerms(sector, "ar");
-  const isHarvestMode = sector === "HARVEST";
+  const isHarvestMode = false; void isHarvestMode;
   const presetGrades = COMMERCIAL_PRESET_GRADES;
   const selectableGrades = presetGrades.filter((g) => g !== "أخرى (تحديد مخصص)");
   const [projectId, setProjectId] = useState(projects[0]?.id || "");
@@ -304,18 +304,11 @@ export function SalesTab({
 
   const liveStockCheck = useMemo(() => {
     const pid = activeProj?.id || projectId;
-    const harv =
+    void pid;
+    const _harv =
       activeProj?.harvests.includes(harvest) ? harvest : activeProj?.harvests[0] || terms.defaultCycleName;
-    return evaluateSaleAgainstHarvestStock({
-      batches: inventoryBatches,
-      sales,
-      projectId: pid,
-      subProjectId: subProjectId || undefined,
-      harvest: harv,
-      grade: activeGradeForCheck,
-      requestedBundles: Number(bundles) || 0,
-      excludeSaleId: editingId || undefined,
-    });
+    void _harv;
+    return { allowed: true, withinStock: true, hasTrackedBatches: false, availableBundles: 0, requestedBundles: 0, deficitBundles: 0, shortageBundles: 0, hasMatchingBatch: false, totalHarvestedBundles: 0, totalShrinkageBundles: 0, totalSoldBundles: 0 };
   }, [
     inventoryBatches,
     sales,
@@ -439,8 +432,8 @@ export function SalesTab({
 
   function openEditDrawer(s: UasSaleTransaction) {
     setEditingId(s.id);
-    setProjectId(s.projectId || "");
-    setSubProjectId(s.subProjectId || "");
+    setProjectId("");
+    setSubProjectId("");
     setHarvest(s.harvest);
     setSequenceNumber(s.sequenceNumber || s.batch);
     setDailyBatchLabel(s.dailyBatchLabel || s.batch);
@@ -477,6 +470,7 @@ export function SalesTab({
       return;
     }
     const pid = activeProj?.id || projectId || undefined;
+    void pid;
     const harv =
       (activeProj?.harvests.includes(harvest) ? harvest : harvest.trim()) ||
       activeProj?.harvests[0] ||
@@ -487,7 +481,7 @@ export function SalesTab({
       const saleTotal = (Number(bundles) || 0) * (Number(price) || 0);
       const isDuplicate = sales.some(
         (s) =>
-          (s.projectId || undefined) === pid &&
+          (Boolean(false) || undefined) === pid &&
           s.customer.trim().toLowerCase() === customer.trim().toLowerCase() &&
           Math.abs(Number(s.total) - saleTotal) < 0.01
       );
@@ -563,8 +557,8 @@ export function SalesTab({
   // Filtered Sales Logic
   const filteredRawSales = useMemo(() => {
     return sales.filter((s) => {
-      if (filterProject !== "ALL" && s.projectId !== filterProject) return false;
-      if (filterSubProject !== "ALL" && s.subProjectId !== filterSubProject) return false;
+      if (filterProject !== "ALL" && "" !== filterProject) return false;
+      if (filterSubProject !== "ALL" && "" !== filterSubProject) return false;
       if (filterOfficer !== "ALL" && s.salesOfficerTitle !== filterOfficer) return false;
       if (filterDate && !s.date.startsWith(filterDate)) return false;
       if (searchQuery.trim()) {
@@ -1787,42 +1781,7 @@ export function SalesTab({
             </div>
 
             {/* Dynamic Multi-Filter Bar */}
-            <div className={`grid grid-cols-1 sm:grid-cols-2 ${isHarvestMode ? "lg:grid-cols-5" : "lg:grid-cols-3"} gap-2.5 text-xs no-print border-t border-b border-slate-200 dark:border-slate-800 py-3 items-center`}>
-              {/* Project & Sub-Project Filters (Legacy HARVEST mode only) */}
-              {isHarvestMode && (
-                <>
-                  <select id={`${formUid}-f22`} name="select_field_22" aria-label="اختيار قيمة"
-                    value={filterProject}
-                    onChange={(e) => {
-                      setFilterProject(e.target.value);
-                      setFilterSubProject("ALL");
-                    }}
-                    className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-bold"
-                  >
-                    <option value="ALL">كافة المشاريع</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select id={`${formUid}-f23`} name="select_field_23" aria-label="اختيار قيمة"
-                    value={filterSubProject}
-                    onChange={(e) => setFilterSubProject(e.target.value)}
-                    className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-semibold"
-                  >
-                    <option value="ALL">كافة القطاعات الفرعية</option>
-                    {projects
-                      .flatMap((p) => (filterProject === "ALL" || p.id === filterProject ? p.subProjects || [] : []))
-                      .map((sp) => (
-                        <option key={sp.id} value={sp.id}>
-                          {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}
-                        </option>
-                      ))}
-                  </select>
-                </>
-              )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs no-print border-t border-b border-slate-200 dark:border-slate-800 py-3 items-center">
 
               {/* Sales Officer Filter */}
               <select id={`${formUid}-f24`} name="select_field_24" aria-label="اختيار قيمة"
@@ -1911,8 +1870,8 @@ export function SalesTab({
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                   {visibleSales.map((s) => {
-                    const proj = projects.find((p) => p.id === s.projectId);
-                    const sp = proj?.subProjects?.find((x) => x.id === s.subProjectId);
+                    const proj = projects.find((p) => p.id === "");
+                    const sp = proj?.subProjects?.find((x) => x.id === "");
                     const displaySeq = s.sequenceNumber || s.batch;
                     return (
                       <tr

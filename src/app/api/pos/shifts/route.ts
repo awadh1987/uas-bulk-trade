@@ -78,7 +78,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         registerCode: body.registerCode ? String(body.registerCode) : "POS-01",
         warehouseId: String(body.warehouseId || ""),
         treasuryId: String(body.treasuryId || ""),
-        projectId: String(body.projectId || ""),
         costCenterId: body.costCenterId ? String(body.costCenterId) : null,
         cashierUserId: auth.actor.userId || "cashier",
         cashierName: String(body.cashierName || auth.actor.userDisplay || "Cashier"),

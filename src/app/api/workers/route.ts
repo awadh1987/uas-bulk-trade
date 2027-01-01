@@ -8,7 +8,6 @@ import {
 } from "@/lib/accounting/ledgerService";
 import {
   appendAuditLogTx,
-  findHarvestCycle,
   getBootstrapState,
 } from "@/lib/serverBootstrap";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
@@ -37,8 +36,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       if (!auth.ok) return auth.response;
       const actor = auth.actor;
 
-      const projectId = String(body.projectId || "").trim();
-      const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
       const harvestName = String(body.harvest || "").trim();
       const name = String(body.name || "").trim();
       const dailyWage = Number(body.dailyWage) || 0;
@@ -50,16 +47,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const expenseAccountCode = body.expenseAccountCode ? String(body.expenseAccountCode).trim() : null;
       const customAccount = body.customAccount as { nameAr: string; nameEn?: string; parentCode: string; code?: string } | null | undefined;
 
-      if (!name || !projectId || !harvestName) {
-        return jsonError("يرجى إدخال اسم العامل والمشروع والدفعة", 400);
+      if (!name || !harvestName) {
+        return jsonError("يرجى إدخال اسم العامل والدفعة/الفترة", 400);
       }
 
       const { totalWage, debitBalance } = computeWorkerWageTotals(dailyWage, daysWorked, creditAmount);
 
       const result = await prisma.$transaction(async (tx) => {
         await assertCommercialPostingDateOpenTx(tx, workDate);
-
-        const cycle = await findHarvestCycle(tx, projectId, harvestName);
         const worker = await ensureWorkerWithAccountTx(tx, {
           name,
           defaultDailyWage: dailyWage,
@@ -71,9 +66,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           data: {
             workerId: worker.id,
             workerName: worker.name,
-            projectId,
-            subProjectId,
-            harvestCycleId: cycle?.id ?? null,
             harvestName,
             dailyWage,
             daysWorked,
@@ -90,9 +82,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             wageEntryId: entry.id,
             workerName: worker.name,
             workerAccountId: worker.accountId,
-            projectId,
-            subProjectId,
-            harvestCycleId: cycle?.id ?? null,
             totalWage,
             creditAmount,
             date: workDate,
@@ -151,13 +140,6 @@ async function handleWorkerPatch(req: NextRequest) {
 
     const updated = await updateWorkerWageAtomic({
       id,
-      projectId: body.projectId ? String(body.projectId) : undefined,
-      subProjectId:
-        body.subProjectId !== undefined
-          ? body.subProjectId
-            ? String(body.subProjectId).trim()
-            : null
-          : undefined,
       harvestName: body.harvest ? String(body.harvest) : undefined,
       name: body.name ? String(body.name) : undefined,
       dailyWage: body.dailyWage !== undefined ? Number(body.dailyWage) : undefined,

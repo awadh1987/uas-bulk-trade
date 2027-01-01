@@ -44,21 +44,6 @@ function makeCommercialMockState(): UasBootstrapState {
     brandDisplayNameAr: "تجارة النُصيري",
     brandDisplayNameEn: "Al-Nusairi Commerce",
   };
-  s.projects = [
-    {
-      id: "prj-com-1",
-      code: "BR-001",
-      name: "الفرع الرئيسي - صنعاء",
-      type: "MAIN",
-      parentProjectId: "",
-      status: "نشط",
-      estimatedValue: 5000000,
-      plannedHarvests: 1,
-      harvests: ["الفترة الأولى 2026"],
-      budgetTotal: 5000000,
-      notes: "",
-    },
-  ];
   s.lockedPeriods = { "prj-com-1::الفترة الأولى 2026": false };
   return s;
 }

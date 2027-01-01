@@ -518,7 +518,6 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
     const custSpec = buildCustomerStatementPrintSpec({
       selectedCustomer: "ALL",
       visibleRows: [],
-      projects: [],
       includeSaleDetails: false,
       enterpriseProfile: tenantProfile,
     });

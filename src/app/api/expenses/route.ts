@@ -7,7 +7,6 @@ import {
 } from "@/lib/accounting/ledgerService";
 import {
   appendAuditLogTx,
-  findHarvestCycle,
   getBootstrapState,
 } from "@/lib/serverBootstrap";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
@@ -31,8 +30,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     if (!auth.ok) return auth.response;
     const actor = auth.actor;
 
-    const projectId = String(body.projectId || "").trim();
-    const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
     const harvestName = String(body.harvest || "").trim();
     const category = String(body.category || "وقود/محروقات").trim();
     const subType = String(body.subType || category).trim();
@@ -41,8 +38,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const expenseDate = String(body.date || new Date().toISOString().slice(0, 10));
     const notes = String(body.notes || "").trim();
 
-    if (!projectId || !harvestName) {
-      return jsonError("يرجى اختيار المشروع والدفعة", 400);
+    if (!harvestName) {
+      return jsonError("يرجى اختيار الدفعة/الفترة", 400);
     }
 
     const totalAmount = computeOperatingExpenseTotal(quantity, unitPrice);
@@ -56,13 +53,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     const result = await prisma.$transaction(async (tx) => {
       await assertCommercialPostingDateOpenTx(tx, expenseDate);
-
-      const cycle = await findHarvestCycle(tx, projectId, harvestName);
       const expense = await tx.operatingExpense.create({
         data: {
-          projectId,
-          subProjectId,
-          harvestCycleId: cycle?.id ?? null,
           harvestName,
           category,
           subType,
@@ -76,9 +68,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const je = await postOperatingExpenseJournalTx(tx, {
         expenseId: expense.id,
-        projectId,
-        subProjectId,
-        harvestCycleId: cycle?.id ?? null,
         category,
         subType,
         totalAmount,
@@ -141,13 +130,6 @@ async function handleExpensePatch(req: NextRequest) {
 
     const updated = await updateOperatingExpenseAtomic({
       id,
-      projectId: body.projectId ? String(body.projectId) : undefined,
-      subProjectId:
-        body.subProjectId !== undefined
-          ? body.subProjectId
-            ? String(body.subProjectId).trim()
-            : null
-          : undefined,
       harvestName: body.harvest ? String(body.harvest) : undefined,
       category: body.category ? String(body.category) : undefined,
       subType: body.subType ? String(body.subType) : undefined,

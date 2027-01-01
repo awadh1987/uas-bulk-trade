@@ -1,5 +1,7 @@
 "use client";
 
+type UasProject = { id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; parentProjectId?: string; estimatedValue?: number; plannedHarvests?: number; notes?: string; spentAmount?: number; revenueAmount?: number; harvests: string[]; harvestCycles?: Array<{ id: string; name: string; sortOrder: number; isLocked: boolean }>; subProjects?: Array<{ id: string; code?: string; nameAr: string; nameEn?: string; budget?: number; status?: string; notes?: string }> };
+
 import React, { useId, useMemo, useState } from "react";
 import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
@@ -25,7 +27,7 @@ import {
   printUasDocument,
   resolveLetterheadFromProfile,
 } from "@/lib/print/uasDocumentPrinter";
-import type { UasEnterpriseProfile, UasProject, UasTreasuryAccount, UasUser, UasWorkerWage } from "@/types/uas";
+import type { UasEnterpriseProfile, UasTreasuryAccount, UasUser, UasWorkerWage } from "@/types/uas";
 import { BankPayoutModal, type PayoutInitialData } from "@/components/BankPayoutModal";
 import {
   AccountingDirectionSelector,
@@ -182,8 +184,8 @@ export function WorkersTab({
 
   function openEditDrawer(w: UasWorkerWage) {
     setEditingId(w.id);
-    setProjectId(w.projectId);
-    setSubProjectId(w.subProjectId || "");
+    setProjectId("");
+    setSubProjectId("");
     setHarvest(w.harvest);
     setName(w.name);
     const matchedMaster = masterWorkers.find((m) => m.name === w.name);
@@ -211,7 +213,7 @@ export function WorkersTab({
       const wageTotal = (Number(dailyWage) || 0) * (Number(days) || 1);
       const isDuplicate = workers.some(
         (w) =>
-          w.projectId === pid &&
+          "" === pid &&
           w.name.trim().toLowerCase() === name.trim().toLowerCase() &&
           Math.abs(Number(w.total) - wageTotal) < 0.01
       );
@@ -923,14 +925,14 @@ export function WorkersTab({
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                 {visibleWorkers.map((w) => {
-                  const proj = projects.find((p) => p.id === w.projectId);
+                  const proj = projects.find((p) => p.id === "");
                   return (
                     <tr key={w.id}>
                       <td className="p-2.5 font-extrabold">{w.name}</td>
                       <td className="p-2.5">
                         <div>{proj ? proj.name : ""} — {w.harvest}</div>
-                        {w.subProjectId && (() => {
-                          const sp = proj?.subProjects?.find((s) => s.id === w.subProjectId);
+                        {Boolean(false) && (() => {
+                          const sp = proj?.subProjects?.find((s) => s.id === "");
                           return sp ? (
                             <span className="inline-block mt-0.5 text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                               {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}

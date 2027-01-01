@@ -24,7 +24,7 @@ function buildDateFilter(fromDate?: string | Date, toDate?: string | Date): Pris
  * Reconciles Net Profit + Working Capital Changes + Investing + Financing to Cash & Bank Balances.
  */
 export async function generateCashFlowStatement(
-  filters: { fromDate?: string | Date; toDate?: string | Date; projectId?: string; costCenterId?: string } = {},
+  filters: { fromDate?: string | Date; toDate?: string | Date; costCenterId?: string } = {},
   client: Db = prisma
 ) {
   const fromDt = filters.fromDate ? new Date(filters.fromDate) : null;
@@ -48,7 +48,6 @@ export async function generateCashFlowStatement(
       {
         fromDate: effectiveFromInput,
         toDate: endDt,
-        projectId: filters.projectId,
         costCenterId: filters.costCenterId,
         client,
       },
@@ -58,7 +57,6 @@ export async function generateCashFlowStatement(
       ? generateFinancialReports(
         {
           toDate: openingToDate,
-          projectId: filters.projectId,
           costCenterId: filters.costCenterId,
           client,
         },
@@ -67,7 +65,6 @@ export async function generateCashFlowStatement(
       : Promise.resolve(null),
     client.journalEntryLine.findMany({
       where: {
-        ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
         ...(filters.costCenterId && filters.costCenterId !== "ALL" ? { costCenterId: filters.costCenterId } : {}),
         journalEntry: {
           status: "POSTED",
@@ -264,7 +261,7 @@ export async function generateCashFlowStatement(
  * Step 3.1: Statement of Changes in Equity
  */
 export async function generateStatementOfChangesInEquity(
-  filters: { fromDate?: string | Date; toDate?: string | Date; projectId?: string; costCenterId?: string } = {},
+  filters: { fromDate?: string | Date; toDate?: string | Date; costCenterId?: string } = {},
   client: Db = prisma
 ) {
   const fromDt = filters.fromDate ? new Date(filters.fromDate) : null;
@@ -287,7 +284,6 @@ export async function generateStatementOfChangesInEquity(
       {
         fromDate: effectiveFromInput,
         toDate: endDt,
-        projectId: filters.projectId,
         costCenterId: filters.costCenterId,
         client,
       },
@@ -297,7 +293,6 @@ export async function generateStatementOfChangesInEquity(
       ? generateFinancialReports(
         {
           toDate: openingToDate,
-          projectId: filters.projectId,
           costCenterId: filters.costCenterId,
           client,
         },
@@ -306,7 +301,6 @@ export async function generateStatementOfChangesInEquity(
       : Promise.resolve(null),
     client.journalEntryLine.findMany({
       where: {
-        ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
         ...(filters.costCenterId && filters.costCenterId !== "ALL" ? { costCenterId: filters.costCenterId } : {}),
         account: { type: "EQUITY" },
         journalEntry: {
@@ -321,7 +315,6 @@ export async function generateStatementOfChangesInEquity(
     !openingToDate
       ? client.journalEntryLine.findMany({
         where: {
-          ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
           ...(filters.costCenterId && filters.costCenterId !== "ALL" ? { costCenterId: filters.costCenterId } : {}),
           account: { type: "EQUITY" },
           journalEntry: {
@@ -474,7 +467,6 @@ export async function reconstructSubledgerOpenPositionsAsOf(
   params: {
     asOfDate?: string | Date;
     type: "AR" | "AP";
-    projectId?: string;
     costCenterId?: string;
   }
 ): Promise<SubledgerOpenPositionsSnapshot> {
@@ -526,7 +518,6 @@ export async function reconstructSubledgerOpenPositionsAsOf(
           date: { lte: asOfEnd },
           status: { notIn: SUBLEDGER_EXCLUDED_STATUSES },
           documentStatus: { notIn: SUBLEDGER_EXCLUDED_STATUSES },
-          ...(params.projectId && params.projectId !== "ALL" ? { projectId: params.projectId } : {}),
           ...(params.costCenterId && params.costCenterId !== "ALL" ? { costCenterId: params.costCenterId } : {}),
         },
         include: { customer: { select: { id: true, code: true, nameAr: true } } },
@@ -780,7 +771,6 @@ export async function reconstructSubledgerOpenPositionsAsOf(
           date: { lte: asOfEnd },
           status: { notIn: SUBLEDGER_EXCLUDED_STATUSES },
           documentStatus: { notIn: SUBLEDGER_EXCLUDED_STATUSES },
-          ...(params.projectId && params.projectId !== "ALL" ? { projectId: params.projectId } : {}),
           ...(params.costCenterId && params.costCenterId !== "ALL" ? { costCenterId: params.costCenterId } : {}),
         },
         include: { vendor: { select: { id: true, code: true, nameAr: true } } },
@@ -1026,13 +1016,12 @@ export async function reconstructSubledgerOpenPositionsAsOf(
  * Step 3.1: Point-in-Time AR & AP Aging Report (uses dueDate ?? date, preserves negative unapplied advances)
  */
 export async function generateAgingReport(
-  params: { type: "AR" | "AP"; asOfDate?: string | Date; projectId?: string; costCenterId?: string; tenantSlug?: string },
+  params: { type: "AR" | "AP"; asOfDate?: string | Date; costCenterId?: string; tenantSlug?: string },
   client: Db = prisma
 ) {
   const snapshot = await reconstructSubledgerOpenPositionsAsOf(client, {
     type: params.type,
     asOfDate: params.asOfDate,
-    projectId: params.projectId,
     costCenterId: params.costCenterId,
   });
   const asOf = snapshot.asOf;
@@ -1308,9 +1297,7 @@ export async function generateFinancialRatios(
   filters: {
     fromDate?: string | Date;
     toDate?: string | Date;
-    projectId?: string;
     costCenterId?: string;
-    subProjectId?: string;
   } = {},
   client: Db = prisma
 ) {
@@ -1397,8 +1384,6 @@ export async function getAccountDrilldownLines(
     accountCode?: string;
     fromDate?: string | Date;
     toDate?: string | Date;
-    projectId?: string;
-    subProjectId?: string;
     costCenterId?: string;
   },
   client: Db = prisma
@@ -1444,8 +1429,6 @@ export async function getAccountDrilldownLines(
   const lines = await client.journalEntryLine.findMany({
     where: {
       accountId: { in: targetAccIds },
-      ...(params.projectId && params.projectId !== "ALL" ? { projectId: params.projectId } : {}),
-      ...(params.subProjectId && params.subProjectId !== "ALL" ? { subProjectId: params.subProjectId } : {}),
       ...(params.costCenterId && params.costCenterId !== "ALL" ? { costCenterId: params.costCenterId } : {}),
       journalEntry: {
         status: "POSTED",
@@ -1508,7 +1491,6 @@ export async function generateStatutoryDisclosureNotes(
   filters: {
     fromDate?: string | Date;
     toDate?: string | Date;
-    projectId?: string;
     costCenterId?: string;
     tenantSlug?: string;
   } = {},
@@ -1531,14 +1513,13 @@ export async function generateStatutoryDisclosureNotes(
       {
         fromDate: filters.fromDate,
         toDate: filters.toDate,
-        projectId: filters.projectId,
         costCenterId: filters.costCenterId,
         client,
       },
       client
     ),
-    generateAgingReport({ type: "AR", asOfDate: filters.toDate, projectId: filters.projectId, costCenterId: filters.costCenterId, tenantSlug }, client),
-    generateAgingReport({ type: "AP", asOfDate: filters.toDate, projectId: filters.projectId, costCenterId: filters.costCenterId, tenantSlug }, client),
+    generateAgingReport({ type: "AR", asOfDate: filters.toDate, costCenterId: filters.costCenterId, tenantSlug }, client),
+    generateAgingReport({ type: "AP", asOfDate: filters.toDate, costCenterId: filters.costCenterId, tenantSlug }, client),
     client.fixedAsset.findMany({
       where: {
         tenantSlug,
@@ -1569,7 +1550,6 @@ export async function generateStatutoryDisclosureNotes(
     generateCashFlowStatement(filters, client),
     client.journalEntryLine.findMany({
       where: {
-        ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
         ...(filters.costCenterId && filters.costCenterId !== "ALL"
           ? { costCenterId: filters.costCenterId }
           : {}),

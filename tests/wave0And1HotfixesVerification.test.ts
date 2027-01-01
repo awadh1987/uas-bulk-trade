@@ -240,7 +240,6 @@ describe("Wave 0 + Wave 1 Security, Storage, Inventory & Accounting Hotfixes", (
     // VendorBill with 5 YER price variance (1005 vs 1000 accrued) -> clears 215101 for 1000 & posts 5 to PPV
     const billRes = await postVendorBill({
       vendorId: vendor.id,
-      projectId: poRes.purchaseOrder.projectId,
       purchaseOrderId: poRes.purchaseOrder.id,
       totalAmount: 1005,
       currency: "YER",

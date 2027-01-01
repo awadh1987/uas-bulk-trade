@@ -175,7 +175,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         const baseQtyDelta = isOutgoing ? -absBaseQty : absBaseQty;
         const whForCc = await tx.warehouse.findUnique({ where: { id: warehouseId }, select: { costCenterId: true } });
         const resolvedCostCenterId = body.costCenterId ? String(body.costCenterId) : whForCc?.costCenterId ?? null;
-        const projectId = body.projectId ? String(body.projectId).trim() : null;
         const moveDate = body.date ? new Date(String(body.date)) : new Date();
         await assertCommercialPostingDateOpenTx(tx, moveDate);
         const postGl = movementType !== "TRANSFER_IN" && movementType !== "TRANSFER_OUT";
@@ -199,7 +198,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               movementType: movementType as "SALE_OUT" | "ADJUSTMENT_OUT" | "TRANSFER_OUT",
               referenceType: body.referenceType ? String(body.referenceType) : "MANUAL",
               referenceId: body.referenceId ? String(body.referenceId) : undefined,
-              projectId,
               costCenterId: resolvedCostCenterId,
               notes: body.notes ? String(body.notes) : null,
               date: moveDate,
@@ -250,7 +248,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             movementType: movementType as "PURCHASE_IN" | "ADJUSTMENT_IN" | "TRANSFER_IN" | "OPENING",
             referenceType: body.referenceType ? String(body.referenceType) : "MANUAL",
             referenceId: body.referenceId ? String(body.referenceId) : undefined,
-            projectId,
             costCenterId: resolvedCostCenterId,
             notes: body.notes ? String(body.notes) : null,
             date: moveDate,

@@ -1,4 +1,5 @@
-import type { ErpGroupId, TabId, UasProject, UasUser, UasUserCustomOverrides, UserRole } from "@/types/uas";
+import type { ErpGroupId, TabId, UasUser, UasUserCustomOverrides, UserRole } from "@/types/uas";
+type UasProject = { id: string; code?: string; name: string };
 import { MODULE_TO_ERP_GROUP } from "@/lib/erpModuleGroups";
 
 export const ALL_USER_ROLES: UserRole[] = [

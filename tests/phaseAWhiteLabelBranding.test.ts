@@ -557,7 +557,6 @@ describe("Enterprise Expansion Phase A: Total White-Label & Custom Branding", ()
         totalOperatingExpenses: 0,
         totalAdminExpenses: 0,
         netProfit: 1000,
-        projectBreakdown: [],
       },
       balanceSheet: {
         assetLines: [{ code: "101", nameAr: "النقدية", balance: 1000 }],
@@ -579,7 +578,6 @@ describe("Enterprise Expansion Phase A: Total White-Label & Custom Branding", ()
 
     const fullWbResult = buildFullWorkbook({
       enterpriseProfile: profile as never,
-      projects: [],
       sales: [],
       workers: [],
       expenses: [],

@@ -24,25 +24,9 @@ import type { UasBootstrapState } from "../src/types/uas";
 
 function makeMockState(): UasBootstrapState {
   const s: UasBootstrapState = structuredClone(INITIAL_FALLBACK_STATE);
-  s.projects = [
-    {
-      id: "prj-g1",
-      code: "PRJ-001",
-      name: "مشروع وادي حريب",
-      type: "MAIN",
-      parentProjectId: "",
-      status: "نشط",
-      estimatedValue: 150000,
-      plannedHarvests: 2,
-      harvests: ["القطفة الأولى", "القطفة الثانية"],
-      budgetTotal: 150000,
-      notes: "",
-    },
-  ];
   s.inventoryBatches = [
     {
       id: "lot-g1",
-      projectId: "prj-g1",
       harvest: "القطفة الأولى",
       grade: "رقم 1",
       harvestedBundles: 120,
@@ -54,7 +38,6 @@ function makeMockState(): UasBootstrapState {
     {
       id: "sal-g1",
       voucherNo: "RV-201",
-      projectId: "prj-g1",
       harvest: "القطفة الأولى",
       batch: "ب-1",
       grade: "رقم 1",

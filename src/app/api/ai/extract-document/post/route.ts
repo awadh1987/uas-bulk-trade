@@ -100,13 +100,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             : draft.partyName
               ? await tx.customer.findFirst({ where: { nameAr: draft.partyName } })
               : null;
-          const proj = draft.projectId
-            ? await tx.project.findUnique({ where: { id: draft.projectId } })
-            : await tx.project.findFirst({ orderBy: { createdAt: "asc" } });
-          if (customer && proj) {
+          if (customer) {
             const res = await postSalesInvoice({
               customerId: customer.id,
-              projectId: proj.id,
               amount: Number(draft.totalAmount) || 0,
               currency: cur,
               date: draft.date,
@@ -125,13 +121,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             : draft.partyName
               ? await tx.vendor.findFirst({ where: { nameAr: draft.partyName } })
               : null;
-          const proj = draft.projectId
-            ? await tx.project.findUnique({ where: { id: draft.projectId } })
-            : await tx.project.findFirst({ orderBy: { createdAt: "asc" } });
-          if (vendor && proj) {
+          if (vendor) {
             const res = await postVendorBill({
               vendorId: vendor.id,
-              projectId: proj.id,
               supplierInvoiceNumber: draft.reference ? String(draft.reference).trim() : null,
               totalAmount: Number(draft.totalAmount) || 0,
               currency: cur,
@@ -171,15 +163,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           const treasury = draft.treasuryId
             ? await tx.treasuryAccount.findUnique({ where: { id: draft.treasuryId } })
             : await tx.treasuryAccount.findFirst({ where: { isActive: true } });
-          const proj = draft.projectId
-            ? await tx.project.findUnique({ where: { id: draft.projectId } })
-            : await tx.project.findFirst({ orderBy: { createdAt: "asc" } });
-          if (treasury && proj) {
+          if (treasury) {
             const expTotalYer = cur === "YER" ? Number(draft.totalAmount) || 0 : dMul(Number(draft.totalAmount) || 0, fxRate, 4);
             const res = await postOperatingExpenseJournalTx(tx, {
               expenseId: draft.draftId || draft.reference,
               treasuryAccountId: treasury.id,
-              projectId: proj.id,
               category: "مصاريف تشغيلية",
               subType: draft.narrationAr || `مصروف (${draft.reference})`,
               totalAmount: expTotalYer,
@@ -201,7 +189,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             narrationAr: draft.narrationAr || `${draft.documentType}: ${draft.partyName || draft.reference}`,
             narrationEn: draft.narrationEn || `${draft.documentType}: ${draft.partyName || draft.reference}`,
             sourceType: "AI_DOCUMENT_EXTRACT",
-            projectId: draft.projectId || null,
             costCenterId: draft.costCenterId || null,
             createdById: auth.actor.userId || undefined,
             status: "POSTED",
@@ -213,7 +200,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               exchangeRate: fxRate,
               memo: l.description || draft.narrationAr,
               costCenterId: l.costCenterId || draft.costCenterId || null,
-              projectId: l.projectId || draft.projectId || null,
             })),
             attachments: draft.fileName
               ? [

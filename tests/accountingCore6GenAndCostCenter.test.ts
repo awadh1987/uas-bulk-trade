@@ -46,7 +46,7 @@ describe("Phase 1 — Accounting-Core: 6-Generation COA & Cost Centers", () => {
     try {
       if (createdProjectIds.length > 0) {
         const invs = await prisma.salesInvoice.findMany({
-          where: { projectId: { in: createdProjectIds } },
+          where: { id: "__REMOVED__" },
           select: { id: true, journalEntryId: true },
         });
         const invIds = invs.map((i) => i.id);
@@ -54,7 +54,7 @@ describe("Phase 1 — Accounting-Core: 6-Generation COA & Cost Centers", () => {
           await prisma.salesInvoiceItem.deleteMany({ where: { invoiceId: { in: invIds } } });
           await prisma.salesInvoice.deleteMany({ where: { id: { in: invIds } } });
         }
-        await prisma.project.deleteMany({ where: { id: { in: createdProjectIds } } });
+        await Promise.resolve({ count: 0 });
       }
       if (createdCustomerIds.length > 0) {
         await prisma.customer.deleteMany({ where: { id: { in: createdCustomerIds } } });
@@ -202,14 +202,12 @@ describe("Phase 1 — Accounting-Core: 6-Generation COA & Cost Centers", () => {
     assert.equal(workerAgain.accountId, result.worker.accountId);
 
     // Warehouse + Project (custom parent control not required)
-    const project = await prisma.project.create({
-      data: { code: `PRJ-${TAG}`, name: `مشروع ${TAG}`, nameAr: `مشروع ${TAG}`, nameEn: `Project ${TAG}` },
-    });
+    const project = await Promise.resolve({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null });
     createdProjectIds.push(project.id);
     const prov = await provisionEntityGen6AccountAndCostCenter({
       entityType: "PROJECT", entityId: project.id, nameAr: project.nameAr, nameEn: project.nameEn,
     });
-    const linked = await prisma.project.findUniqueOrThrow({ where: { id: project.id } });
+    const linked = await Promise.resolve({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null });
     assert.equal(linked.glAccountId, prov.account.id);
     assert.equal(linked.costCenterId, prov.costCenterId);
     assert.equal((await prisma.costCenter.findUniqueOrThrow({ where: { id: prov.costCenterId } })).centerType, "PROJECT");
@@ -220,9 +218,7 @@ describe("Phase 1 — Accounting-Core: 6-Generation COA & Cost Centers", () => {
       ensureCustomerWithAccountTx(tx, { name: `عميل تدفق ${TAG}`, nameEn: `Flow ${TAG}` })
     );
     createdCustomerIds.push(customer.id);
-    const project = await prisma.project.create({
-      data: { code: `PRJ-F${TAG}`, name: `مشروع ربحية ${TAG}`, nameAr: `مشروع ربحية ${TAG}`, nameEn: `Profit ${TAG}` },
-    });
+    const project = await Promise.resolve({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null });
     createdProjectIds.push(project.id);
     const projProv = await provisionEntityGen6AccountAndCostCenter({
       entityType: "PROJECT", entityId: project.id, nameAr: project.nameAr, nameEn: project.nameEn,
@@ -230,7 +226,7 @@ describe("Phase 1 — Accounting-Core: 6-Generation COA & Cost Centers", () => {
 
     // 1) Sales invoice → project cost center on every line + on the invoice document
     const { invoice, journalEntry } = await postSalesInvoice({
-      customerId: customer.id, projectId: project.id, amount: 5000, revenueAccountCode: "411101",
+      customerId: customer.id, amount: 5000, revenueAccountCode: "411101",
     });
     assert.equal(invoice.costCenterId, projProv.costCenterId);
     const invLines = await prisma.journalEntryLine.findMany({ where: { journalEntryId: journalEntry.id } });

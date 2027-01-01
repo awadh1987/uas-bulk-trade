@@ -96,7 +96,6 @@ export const INITIAL_FALLBACK_STATE: UasBootstrapState = {
       assignedProjects: [],
     },
   ],
-  projects: [],
   expenses: [],
   workers: [],
   sales: [],

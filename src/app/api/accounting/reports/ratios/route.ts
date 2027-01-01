@@ -13,21 +13,17 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const fromDate = searchParams.get("fromDate") || undefined;
     const toDate = searchParams.get("toDate") || undefined;
-    const projectId = searchParams.get("projectId") || undefined;
     const costCenterId = searchParams.get("costCenterId") || undefined;
-    const subProjectId = searchParams.get("subProjectId") || undefined;
     const compareFromDate = searchParams.get("compareFromDate") || undefined;
     const compareToDate = searchParams.get("compareToDate") || undefined;
 
     const [ratios, comparative] = await Promise.all([
-      generateFinancialRatios({ fromDate, toDate, projectId, costCenterId, subProjectId }),
+      generateFinancialRatios({ fromDate, toDate, costCenterId }),
       compareFromDate || compareToDate
         ? generateFinancialRatios({
             fromDate: compareFromDate,
             toDate: compareToDate,
-            projectId,
             costCenterId,
-            subProjectId,
           })
         : Promise.resolve(null),
     ]);

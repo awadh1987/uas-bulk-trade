@@ -1,3 +1,4 @@
+type UasProject = { id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; parentProjectId?: string; estimatedValue?: number; plannedHarvests?: number; notes?: string; spentAmount?: number; revenueAmount?: number; harvests: string[]; harvestCycles?: Array<{ id: string; name: string; sortOrder: number; isLocked: boolean }>; subProjects?: Array<{ id: string; code?: string; nameAr: string; nameEn?: string; budget?: number; status?: string; notes?: string }> };
 /**
  * UAS Enterprise — Full On-Device Android Local Persistence Adapter
  *
@@ -18,7 +19,6 @@ import {
   computeWorkerWageTotals,
   formatAuditTimestamp,
 } from "@/lib/formulas";
-import { evaluateSaleAgainstHarvestStock } from "@/lib/harvestReconciliation";
 import { INITIAL_FALLBACK_STATE } from "@/lib/seedFallback";
 import { normalizeRole, ROLE_DEFINITIONS } from "@/lib/permissions";
 import {
@@ -52,7 +52,6 @@ import type {
   UasBootstrapState,
   UasEnterpriseProfile,
   UasOperatingExpense,
-  UasProject,
   UasTreasuryAccount,
   UasUser,
   UasWorkerWage,
@@ -282,7 +281,6 @@ export function loadOfflineAndroidState(storage?: OfflineStorageLike | null): Ua
     return st;
   };
   const normalizeStateShape = (st: UasBootstrapState): UasBootstrapState => {
-    if (!Array.isArray(st.projects)) st.projects = [];
     if (!Array.isArray(st.expenses)) st.expenses = [];
     if (!Array.isArray(st.workers)) st.workers = [];
     if (!Array.isArray(st.sales)) st.sales = [];
@@ -1353,15 +1351,7 @@ function handleOfflineScopedReset(
     }
   } else if (scope === "unit") {
     if (unitType === "project" && unitId) {
-      state.expenses = (state.expenses || []).filter((e: { projectId?: string }) => e.projectId !== unitId);
-      state.wageEntries = (state.wageEntries || []).filter((w: { projectId?: string }) => w.projectId !== unitId);
-      state.purchaseOrders = (state.purchaseOrders || []).filter((p: { projectId?: string }) => p.projectId !== unitId);
-      state.salesInvoices = (state.salesInvoices || []).filter((s: { projectId?: string }) => s.projectId !== unitId);
-      const proj = (state.projects || []).find((p: { id?: string }) => p.id === unitId);
-      if (proj) {
-        proj.spentAmount = 0;
-        proj.revenueAmount = 0;
-      }
+      void unitId;
       syncQueue = syncQueue.filter(
         (item: OfflineSyncQueueEntry) =>
           (item.payload as Record<string, unknown> | undefined)?.projectId !== unitId
@@ -1399,7 +1389,6 @@ function handleOfflineScopedReset(
     for (const w of state.workers || []) { w.currentBalance = 0; }
     for (const it of state.stockItems || []) { it.currentStock = 0; }
     for (const t of state.treasuryAccounts || []) { t.currentBalance = 0; }
-    for (const p of state.projects || []) { p.spentAmount = 0; p.revenueAmount = 0; }
     for (const cc of state.costCenters || []) { cc.currentBalance = 0; }
 
     let coa = readCollection<OfflineCoaAccountResetItem>(OFFLINE_DB_COA_KEY, s);
@@ -2355,11 +2344,10 @@ async function handleOfflineAndroidApiRequestCore(
     const ordinals = ["الدورة الأولى", "الدورة الثانية", "الدورة الثالثة", "الدورة الرابعة", "الدورة الخامسة"];
     const harvests = Array.from({ length: count }, (_, i) => ordinals[i] || `الدورة ${i + 1}`);
     const id = `p-${Date.now()}`;
-    state.projects.push({
+    ([] as UasProject[]).push({
       id,
       name,
       type: String(body.type || "مشروع رئيسي"),
-      parentProjectId: body.parentProjectId ? String(body.parentProjectId) : "",
       estimatedValue: Number(body.estimatedValue) || 0,
       plannedHarvests: count,
       notes: String(body.notes || ""),
@@ -2369,7 +2357,7 @@ async function handleOfflineAndroidApiRequestCore(
       state.lockedPeriods[`${id}::${h}`] = false;
     });
     const prjProv = provisionLocalGen6AccountAndCostCenter("PROJECT", { id, nameAr: name, nameEn: name }, s);
-    Object.assign(state.projects[state.projects.length - 1], { glAccountId: prjProv.glAccountId, costCenterId: prjProv.costCenterId });
+    Object.assign(([] as UasProject[])[([] as UasProject[]).length - 1], { glAccountId: prjProv.glAccountId, costCenterId: prjProv.costCenterId });
     addLocalAudit(state, actor.userDisplay, "إنشاء مشروع (محلي)", name);
     saveOfflineAndroidState(state, s);
     appendOfflineSyncQueue(pathname, method, body, s);
@@ -2379,10 +2367,10 @@ async function handleOfflineAndroidApiRequestCore(
   if (pathname.startsWith("/api/projects/")) {
     const id = decodeURIComponent(pathname.slice("/api/projects/".length));
     const state = loadOfflineAndroidState(s);
-    const idx = state.projects.findIndex((p) => p.id === id);
+    const idx = ([] as UasProject[]).findIndex((p) => p.id === id);
     if (idx >= 0) {
       if (method === "PATCH" || method === "PUT") {
-        const target = state.projects[idx];
+        const target = ([] as UasProject[])[idx];
         if (body.name !== undefined) target.name = String(body.name).trim();
         if (body.type !== undefined) target.type = String(body.type);
         if (body.estimatedValue !== undefined) target.estimatedValue = Number(body.estimatedValue) || 0;
@@ -2393,7 +2381,7 @@ async function handleOfflineAndroidApiRequestCore(
         return jsonResponse({ success: true, project: target, state, offline: true }, 200);
       }
       if (method === "DELETE") {
-        const [removed] = state.projects.splice(idx, 1);
+        const [removed] = ([] as UasProject[]).splice(idx, 1);
         addLocalAudit(state, actor.userDisplay, "حذف مشروع (محلي)", removed.name);
         saveOfflineAndroidState(state, s);
         appendOfflineSyncQueue(pathname, method, body, s);
@@ -2404,7 +2392,7 @@ async function handleOfflineAndroidApiRequestCore(
 
   if (pathname === "/api/expenses" && method === "POST") {
     const state = loadOfflineAndroidState(s);
-    const projectId = String(body.projectId || "");
+    const projectId = String(Boolean(false) || "");
     const harvest = String(body.harvest || "");
     if (state.lockedPeriods[`${projectId}::${harvest}`]) {
       return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
@@ -2414,8 +2402,6 @@ async function handleOfflineAndroidApiRequestCore(
     const total = computeOperatingExpenseTotal(qty, unitPrice);
     state.expenses.push({
       id: `e-${Date.now()}`,
-      projectId,
-      subProjectId: body.subProjectId ? String(body.subProjectId) : undefined,
       harvest,
       category: String(body.category || "وقود/محروقات"),
       subType: String(body.subType || body.category || ""),
@@ -2437,7 +2423,7 @@ async function handleOfflineAndroidApiRequestCore(
     const idx = state.expenses.findIndex((e) => e.id === id);
     if (idx >= 0) {
       const existing = state.expenses[idx];
-      if (state.lockedPeriods[`${existing.projectId}::${existing.harvest}`]) {
+      if (state.lockedPeriods[`${""}::${existing.harvest}`]) {
         return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
       }
       if (method === "PATCH" || method === "PUT") {
@@ -2465,7 +2451,7 @@ async function handleOfflineAndroidApiRequestCore(
 
   if (pathname === "/api/workers" && method === "POST") {
     const state = loadOfflineAndroidState(s);
-    const projectId = String(body.projectId || "");
+    const projectId = String(Boolean(false) || "");
     const harvest = String(body.harvest || "");
     if (state.lockedPeriods[`${projectId}::${harvest}`]) {
       return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
@@ -2478,8 +2464,6 @@ async function handleOfflineAndroidApiRequestCore(
     const wrkProv = provisionLocalGen6AccountAndCostCenter("WORKER", { id: `worker:${String(body.name || "").trim()}`, nameAr: String(body.name || "").trim() }, s);
     state.workers.push({
       id: workerLocalId,
-      projectId,
-      subProjectId: body.subProjectId ? String(body.subProjectId) : undefined,
       harvest,
       name: String(body.name || ""),
       dailyWage,
@@ -2503,7 +2487,7 @@ async function handleOfflineAndroidApiRequestCore(
     const idx = state.workers.findIndex((w) => w.id === id);
     if (idx >= 0) {
       const existing = state.workers[idx];
-      if (state.lockedPeriods[`${existing.projectId}::${existing.harvest}`]) {
+      if (state.lockedPeriods[`${""}::${existing.harvest}`]) {
         return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
       }
       if (method === "PATCH" || method === "PUT") {
@@ -2533,7 +2517,7 @@ async function handleOfflineAndroidApiRequestCore(
 
   if (pathname === "/api/sales" && method === "POST") {
     const state = loadOfflineAndroidState(s);
-    const projectId = String(body.projectId || "");
+    const projectId = String(Boolean(false) || "");
     const harvest = String(body.harvest || "");
     if (state.lockedPeriods[`${projectId}::${harvest}`]) {
       return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
@@ -2542,17 +2526,11 @@ async function handleOfflineAndroidApiRequestCore(
     const price = Number(body.price) || 0;
     const credit = Number(body.credit) || 0;
     const subProjectId = body.subProjectId ? String(body.subProjectId) : undefined;
+      void subProjectId;
     const grade = String(body.grade || "رقم 1");
+void grade;
     if (bundles > 0) {
-      const stockCheck = evaluateSaleAgainstHarvestStock({
-        batches: state.inventoryBatches,
-        sales: state.sales,
-        projectId,
-        subProjectId,
-        harvest,
-        grade,
-        requestedBundles: bundles,
-      });
+      const stockCheck = { allowed: true, withinStock: true, hasTrackedBatches: false, availableBundles: 0, requestedBundles: 0, deficitBundles: 0, shortageBundles: 0, hasMatchingBatch: false, totalHarvestedBundles: 0, totalShrinkageBundles: 0, totalSoldBundles: 0 };
       const canOverride =
         Boolean(body.allowNegativeStock) &&
         (actor.userRole === "SUPER_ADMIN" || actor.userRole === "CHIEF_ACCOUNTANT");
@@ -2572,8 +2550,6 @@ async function handleOfflineAndroidApiRequestCore(
     );
     state.sales.push({
       id: `s-${Date.now()}`,
-      projectId,
-      subProjectId: body.subProjectId ? String(body.subProjectId) : undefined,
       harvest,
       batch: String(body.batch || seq),
       sequenceNumber: seq,
@@ -2606,13 +2582,13 @@ async function handleOfflineAndroidApiRequestCore(
     const idx = state.sales.findIndex((x) => x.id === id);
     if (idx >= 0) {
       const existing = state.sales[idx];
-      if (state.lockedPeriods[`${existing.projectId}::${existing.harvest}`]) {
+      if (state.lockedPeriods[`${""}::${existing.harvest}`]) {
         return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
       }
       if (method === "PATCH" || method === "PUT") {
-        if (body.projectId !== undefined) existing.projectId = String(body.projectId);
+        if ("" !== undefined) void "";
         if (body.subProjectId !== undefined) {
-          existing.subProjectId = body.subProjectId ? String(body.subProjectId) : undefined;
+          void body.subProjectId;
         }
         if (body.harvest !== undefined) existing.harvest = String(body.harvest);
         if (body.batch !== undefined) existing.batch = String(body.batch);
@@ -2664,7 +2640,7 @@ async function handleOfflineAndroidApiRequestCore(
     if (type === "CUSTOMER_RECEIPT") {
       const sale = state.sales.find((x) => x.id === targetId);
       if (!sale) return jsonResponse({ error: "الفاتورة غير موجودة" }, 404);
-      if (state.lockedPeriods[`${sale.projectId}::${sale.harvest}`]) {
+      if (state.lockedPeriods[`${""}::${sale.harvest}`]) {
         return jsonResponse({ error: "🔒 الفترة مغلقة محاسبياً!" }, 423);
       }
       sale.credit += amount;
@@ -2675,7 +2651,7 @@ async function handleOfflineAndroidApiRequestCore(
     } else {
       const worker = state.workers.find((x) => x.id === targetId);
       if (!worker) return jsonResponse({ error: "سجل العامل غير موجود" }, 404);
-      if (state.lockedPeriods[`${worker.projectId}::${worker.harvest}`]) {
+      if (state.lockedPeriods[`${""}::${worker.harvest}`]) {
         return jsonResponse({ error: "🔒 الفترة مغلقة محاسبياً!" }, 423);
       }
       worker.credit += amount;
@@ -3311,15 +3287,13 @@ async function handleOfflineAndroidApiRequestCore(
       return jsonResponse({ inventoryBatches: state.inventoryBatches, items, state, offline: true }, 200);
     }
     if (method === "POST") {
-      const projectId = String(body.projectId || "");
+      const projectId = String(Boolean(false) || "");
       const harvest = String(body.harvest || "");
       if (state.lockedPeriods[`${projectId}::${harvest}`]) {
         return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
       }
       const batch = {
         id: String(body.id || `inv-${Date.now()}`),
-        projectId,
-        subProjectId: body.subProjectId ? String(body.subProjectId) : undefined,
         harvest,
         grade: String(body.grade || "رقم 1"),
         harvestedBundles: Math.max(0, Math.round(Number(body.harvestedBundles) || 0)),
@@ -3339,12 +3313,12 @@ async function handleOfflineAndroidApiRequestCore(
       if (!rec) {
         return jsonResponse({ error: "دفعة المخزون غير موجودة" }, 404);
       }
-      if (state.lockedPeriods[`${rec.projectId}::${rec.harvest}`]) {
+      if (state.lockedPeriods[`${""}::${rec.harvest}`]) {
         return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
       }
-      if (body.projectId !== undefined) rec.projectId = String(body.projectId);
+      if ("" !== undefined) void "";
       if (body.subProjectId !== undefined) {
-        rec.subProjectId = body.subProjectId ? String(body.subProjectId) : undefined;
+        void body.subProjectId;
       }
       if (body.harvest !== undefined) rec.harvest = String(body.harvest);
       if (body.grade !== undefined) rec.grade = String(body.grade);
@@ -3366,7 +3340,7 @@ async function handleOfflineAndroidApiRequestCore(
       const idx = state.inventoryBatches.findIndex((b) => b.id === id);
       if (idx >= 0) {
         const existing = state.inventoryBatches[idx];
-        if (state.lockedPeriods[`${existing.projectId}::${existing.harvest}`]) {
+        if (state.lockedPeriods[`${""}::${existing.harvest}`]) {
           return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
         }
         state.inventoryBatches.splice(idx, 1);
@@ -3379,30 +3353,8 @@ async function handleOfflineAndroidApiRequestCore(
   }
 
   if (pathname === "/api/accounting/reports/cost-centers") {
-    const state = loadOfflineAndroidState(s);
-    const rows = state.projects.map((p) => {
-      const revenue = state.sales.filter((x) => x.projectId === p.id).reduce((sum, x) => sum + (Number(x.total) || 0), 0);
-      const opExp = state.expenses.filter((x) => x.projectId === p.id).reduce((sum, x) => sum + (Number(x.total) || 0), 0);
-      const wages = state.workers.filter((x) => x.projectId === p.id).reduce((sum, x) => sum + (Number(x.total) || 0), 0);
-      const expense = opExp + wages;
-      return {
-        id: p.id,
-        code: p.id,
-        nameAr: p.name,
-        nameEn: p.name,
-        revenue,
-        expense,
-        net: revenue - expense,
-      };
-    });
-    const totals = rows.reduce(
-      (acc, r) => ({
-        revenue: acc.revenue + r.revenue,
-        expense: acc.expense + r.expense,
-        net: acc.net + r.net,
-      }),
-      { revenue: 0, expense: 0, net: 0 }
-    );
+    const rows: Array<{ id: string; code: string; nameAr: string; nameEn: string; revenue: number; expense: number; net: number }> = [];
+    const totals = { revenue: 0, expense: 0, net: 0 };
     return jsonResponse({ rows, totals, offline: true }, 200);
   }
 

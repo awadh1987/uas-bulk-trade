@@ -40,8 +40,6 @@ test("Executive briefing detects low-stock harvest/catalog items and overdue rec
     inventoryBatches: [
       {
         id: "bat-crit",
-        projectId: "prj-1",
-        subProjectId: null,
         harvest: "القطفة الأولى",
         grade: "درجة أولى",
         harvestedBundles: 30,
@@ -51,8 +49,6 @@ test("Executive briefing detects low-stock harvest/catalog items and overdue rec
       },
       {
         id: "bat-warn",
-        projectId: "prj-1",
-        subProjectId: null,
         harvest: "القطفة الأولى",
         grade: "درجة ثانية",
         harvestedBundles: 25,
@@ -62,8 +58,6 @@ test("Executive briefing detects low-stock harvest/catalog items and overdue rec
       },
       {
         id: "bat-ok",
-        projectId: "prj-1",
-        subProjectId: null,
         harvest: "القطفة الأولى",
         grade: "درجة ثالثة",
         harvestedBundles: 120,
@@ -75,7 +69,6 @@ test("Executive briefing detects low-stock harvest/catalog items and overdue rec
     sales: [
       {
         id: "sale-1",
-        projectId: "prj-1",
         harvest: "القطفة الأولى",
         batch: "b1",
         customer: "شركة النور للتجارة",
@@ -92,7 +85,6 @@ test("Executive briefing detects low-stock harvest/catalog items and overdue rec
       },
       {
         id: "sale-2",
-        projectId: "prj-1",
         harvest: "القطفة الأولى",
         batch: "b2",
         customer: "محل السعيد",

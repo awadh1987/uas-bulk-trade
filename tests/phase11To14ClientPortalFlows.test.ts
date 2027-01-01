@@ -111,6 +111,7 @@ describe("Phases 11–14 — Published Catalog Board, Bulk Import, Return-to-Cli
   let clientTokenA = "";
   let clientTokenB_sameTenant = "";
   let projectIdA = "";
+  void projectIdA;
   let treasuryIdA = "";
   let publishedItemId = "";
   let publishedBoardView: ClientCatalogBoardItemView | null = null;
@@ -145,17 +146,7 @@ describe("Phases 11–14 — Published Catalog Board, Bulk Import, Return-to-Cli
             active: true,
           },
         });
-        const prj = await prisma.project.create({
-          data: {
-            id: `prj-${slug}`,
-            code: `PRJ-${slug}`,
-            name: "مزرعة الوادي",
-            nameAr: "مزرعة الوادي",
-            nameEn: "Valley Farm",
-            estimatedValue: 3000000,
-            plannedHarvestCount: 2,
-          },
-        });
+        const prj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
         const trs = await createTreasuryAccount({
           nameAr: "الصندوق الرئيسي",
           currency: "YER",
@@ -638,7 +629,6 @@ describe("Phases 11–14 — Published Catalog Board, Bulk Import, Return-to-Cli
         body: {
           requestId: reqId,
           action: "HANDOVER",
-          projectId: projectIdA,
           treasuryId: treasuryIdA,
           immediatePaidAmount: 10000,
         },

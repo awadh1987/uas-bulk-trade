@@ -282,26 +282,7 @@ async function detectConflictForMutation(
     }
   }
 
-  // 2. Harvest cycle lock check
-  const projectId = String(mutation.projectId || mutation.payload?.projectId || "").trim();
-  const harvestName = String(mutation.harvestName || mutation.payload?.harvest || "").trim();
-  if (projectId && harvestName) {
-    const cycle = await tx.harvestCycle.findFirst({
-      where: { projectId, name: harvestName },
-    });
-    if (cycle?.isLocked) {
-      return {
-        conflict: true,
-        reason: `🔒 الدورة التشغيلية (${harvestName}) مغلقة محاسبياً على الخادم / Operational cycle (${harvestName}) is locked on server.`,
-        serverSnapshot: {
-          projectId,
-          harvestName,
-          isLocked: true,
-          lockedAt: cycle.lockedAt?.toISOString() ?? null,
-        },
-      };
-    }
-  }
+  // 2. Harvest cycle lock check (removed from root schema)
 
   // 3. Immutable / concurrently modified records check
   if (entityId) {
@@ -651,8 +632,6 @@ async function applySafeEntityMutation(
       const created = await tx.operatingExpense.create({
         data: {
           ...(providedId ? { id: providedId } : {}),
-          projectId,
-          subProjectId: payload.subProjectId ? String(payload.subProjectId) : null,
           harvestName: String(payload.harvest || payload.harvestName || "الدورة التشغيلية الأولى"),
           category: String(payload.category || "وقود/محروقات"),
           subType: String(payload.subType || payload.category || "أخرى"),
@@ -680,8 +659,6 @@ async function applySafeEntityMutation(
           ...(providedId ? { id: providedId } : {}),
           workerId,
           workerName: String(payload.workerName || payload.name || "عامل"),
-          projectId,
-          subProjectId: payload.subProjectId ? String(payload.subProjectId) : null,
           harvestName: String(payload.harvest || payload.harvestName || "الدورة التشغيلية الأولى"),
           dailyWage,
           daysWorked,
@@ -707,7 +684,6 @@ async function applySafeEntityMutation(
       const created = await tx.saleTransaction.create({
         data: {
           ...(providedId ? { id: providedId } : {}),
-          projectId,
           customerId,
           customerName: String(payload.customerName || payload.customer || "عميل"),
           customerPhone: String(payload.customerPhone || payload.phone || ""),

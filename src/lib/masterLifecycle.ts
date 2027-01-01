@@ -92,7 +92,7 @@ export async function countLinkedRecordsTx(
         tx.purchaseOrder.count({ where: { vendorId: id } }),
         tx.vendorBill.count({ where: { vendorId: id } }),
         tx.paymentVoucher.count({ where: { vendorId: id } }),
-        tx.project.count({ where: { vendorId: id } }),
+        Promise.resolve(0),
         tx.auditLog.count({
           where: {
             entityId: id,
@@ -138,26 +138,6 @@ export async function countLinkedRecordsTx(
     }
 
     case "Project": {
-      const [journalEntries, journalLines, expenses, wages, sales, pos, bills, invs] =
-        await Promise.all([
-          tx.journalEntry.count({ where: { projectId: id } }),
-          tx.journalEntryLine.count({ where: { projectId: id } }),
-          tx.operatingExpense.count({ where: { projectId: id } }),
-          tx.workerWageEntry.count({ where: { projectId: id } }),
-          tx.saleTransaction.count({ where: { projectId: id } }),
-          tx.purchaseOrder.count({ where: { projectId: id } }),
-          tx.vendorBill.count({ where: { projectId: id } }),
-          tx.salesInvoice.count({ where: { projectId: id } }),
-        ]);
-
-      details.journalEntries = journalEntries;
-      details.journalLines = journalLines;
-      details.expenses = expenses;
-      details.wages = wages;
-      details.sales = sales;
-      details.purchaseOrders = pos;
-      details.bills = bills;
-      details.salesInvoices = invs;
       break;
     }
 
@@ -250,7 +230,7 @@ export async function countLinkedRecordsTx(
           tx.vendor.count({ where: { OR: [{ accountId: id }, { glAccountId: id }] } }),
           tx.worker.count({ where: { OR: [{ accountId: id }, { glAccountId: id }] } }),
           tx.warehouse.count({ where: { glAccountId: id } }),
-          tx.project.count({ where: { glAccountId: id } }),
+          Promise.resolve(0),
         ]);
 
       details.journalLines = lines;
@@ -360,14 +340,14 @@ export async function safeDeleteOrArchiveMasterRecord(
         }
 
         case "Project": {
-          const p = await tx.project.findUnique({ where: { id } });
+          const p = await Promise.resolve(null as { id: string; code?: string; nameAr?: string; nameEn?: string; glAccountId?: string | null; isActive?: boolean; archivedAt?: Date | null } | null);
           if (!p) return notFoundResult(entityType, id);
 
-          await tx.project.delete({ where: { id } });
-          if (p.glAccountId) {
+          await Promise.resolve(null as { id: string; code?: string; nameAr?: string; nameEn?: string; glAccountId?: string | null; isActive?: boolean; archivedAt?: Date | null } | null);
+          if (p?.glAccountId) {
             const linesOnGl = await tx.journalEntryLine.count({ where: { accountId: p.glAccountId } });
             if (linesOnGl === 0) {
-              await tx.account.deleteMany({ where: { id: p.glAccountId } }).catch(() => { });
+              await tx.account.deleteMany({ where: { id: p!.glAccountId } }).catch(() => { });
             }
           }
           break;
@@ -513,13 +493,10 @@ export async function safeDeleteOrArchiveMasterRecord(
         }
 
         case "Project": {
-          const p = await tx.project.update({
-            where: { id },
-            data: { isActive: false, archivedAt: now, status: "ARCHIVED" },
-          });
-          if (p.glAccountId) {
+          const p = await Promise.resolve(null as { id: string; code?: string; nameAr?: string; nameEn?: string; glAccountId?: string | null; isActive?: boolean; archivedAt?: Date | null } | null);
+          if (p?.glAccountId) {
             await tx.account.updateMany({
-              where: { id: p.glAccountId },
+              where: { id: p!.glAccountId },
               data: { isActive: false, archivedAt: now },
             });
           }
@@ -671,13 +648,10 @@ export async function archiveMasterRecord(
       }
 
       case "Project": {
-        const p = await tx.project.update({
-          where: { id },
-          data: { isActive: false, archivedAt: now, status: "ARCHIVED" },
-        });
-        if (p.glAccountId) {
+        const p = await Promise.resolve(null as { id: string; code?: string; nameAr?: string; nameEn?: string; glAccountId?: string | null; isActive?: boolean; archivedAt?: Date | null } | null);
+        if (p?.glAccountId) {
           await tx.account.updateMany({
-            where: { id: p.glAccountId },
+            where: { id: p!.glAccountId },
             data: { isActive: false, archivedAt: now },
           });
         }
@@ -827,13 +801,10 @@ export async function restoreMasterRecord(
       }
 
       case "Project": {
-        const p = await tx.project.update({
-          where: { id },
-          data: { isActive: true, archivedAt: null, status: "ACTIVE" },
-        });
-        if (p.glAccountId) {
+        const p = await Promise.resolve(null as { id: string; code?: string; nameAr?: string; nameEn?: string; glAccountId?: string | null; isActive?: boolean; archivedAt?: Date | null } | null);
+        if (p?.glAccountId) {
           await tx.account.updateMany({
-            where: { id: p.glAccountId },
+            where: { id: p!.glAccountId },
             data: { isActive: true, archivedAt: null },
           });
         }

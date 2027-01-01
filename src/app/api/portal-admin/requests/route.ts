@@ -79,11 +79,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),
-      prisma.project.findMany({
-        where: { isActive: true },
-        select: { id: true, code: true, nameAr: true },
-        orderBy: { createdAt: "asc" },
-      }),
+      Promise.resolve([]),
       prisma.treasuryAccount.findMany({
         where: { isActive: true },
         select: { id: true, code: true, nameAr: true, currency: true },
@@ -169,7 +165,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               action: workflowAction as "CONFIRM" | "MARK_READY" | "HANDOVER",
               tenantSlug: scope.tenantSlug,
               portalUrl: `${portalOrigin}/portal`,
-              projectId: body.projectId ? String(body.projectId) : undefined,
               treasuryId: body.treasuryId ? String(body.treasuryId) : null,
               actor,
             });
@@ -310,8 +305,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       action,
       tenantSlug: scope.tenantSlug,
       portalUrl: `${portalOrigin}/portal`,
-      projectId: body.projectId ? String(body.projectId) : undefined,
-      subProjectId: body.subProjectId ? String(body.subProjectId) : null,
       harvestName: body.harvestName ? String(body.harvestName) : undefined,
       treasuryId: body.treasuryId ? String(body.treasuryId) : null,
       immediatePaidAmount:

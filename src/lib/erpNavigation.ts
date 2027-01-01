@@ -146,9 +146,6 @@ export function resolveGroupForTab(
   if (tab === "expenses" || tab === "workers" || tab === "reports" || tab === "audit" || tab === "treasury" || tab === "coa" || tab === "ledger") {
     return groups.find((g) => g.id === "finance")!;
   }
-  if (tab === "projects") {
-    return groups.find((g) => g.id === "public")!;
-  }
   const direct = groups.find(
     (g) => g.id === tab || g.defaultTab === tab || g.subTabs.some((s) => s.id === tab)
   );
@@ -264,13 +261,6 @@ export function getBreadcrumb(
       isAr ? "أوامر الشراء والفواتير" : "Purchase Orders & Bills"
     );
   }
-  if (tab === "projects") {
-    const group = resolveGroupForTab(tab, sector);
-    return dedupe(
-      isAr ? group.labelAr : group.labelEn,
-      isAr ? "المشاريع والفروع" : "Projects & Branches"
-    );
-  }
 
   const group = resolveGroupForTab(tab, sector);
   const groupLabel = isAr ? group.labelAr : group.labelEn;
@@ -370,7 +360,6 @@ export type SidebarSectionItemId =
   | "proc_vendors"
   | "inventory"
   | "commercial_dispatch"
-  | "projects"
   | "expenses"
   | "workers"
   | "coa"
@@ -413,9 +402,9 @@ export interface SidebarSectionDef {
 }
 
 export function getSidebarSectionsForSector(
-  sector: TradingSectorMode = "COMMERCIAL"
+  _sector: TradingSectorMode = "COMMERCIAL"
 ): SidebarSectionDef[] {
-  const isHarvest = sector === "HARVEST";
+  void _sector;
   return [
     {
       id: "overview_sectors",
@@ -429,16 +418,6 @@ export function getSidebarSectionsForSector(
           labelEn: "Executive Dashboard",
           requiredModule: "dashboard",
         },
-        ...(isHarvest
-          ? [
-              {
-                id: "projects" as const,
-                labelAr: "المشاريع والفروع والدورات",
-                labelEn: "Projects, Branches & Cycles",
-                requiredModule: "projects" as const,
-              },
-            ]
-          : []),
       ],
     },
     {

@@ -104,6 +104,7 @@ describe("Phase 5 — Sub-Ledger Controls, Fixed Assets, Approvals, Period Gover
   let treasuryIdA = "";
   let treasuryGlAccIdA = "";
   let projectIdA = "";
+  void projectIdA;
   let customerIdA = "";
   let clientTokenA = "";
   let clientAccountAId = "";
@@ -291,16 +292,9 @@ describe("Phase 5 — Sub-Ledger Controls, Fixed Assets, Approvals, Period Gover
         tId = tr.treasury.id;
         tAccId = tr.treasury.accountId;
 
-        const proj = await prisma.project.create({
-          data: {
-            code: `PRJ-${slug.slice(-6).toUpperCase()}`,
-            name: "الفرع التجاري الرئيسي",
-            nameAr: "الفرع التجاري الرئيسي",
-            nameEn: "Main Commercial Branch",
-            status: "ACTIVE",
-          },
-        });
-        pId = proj.id;
+        const _proj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
+      void _proj;
+        pId = _proj.id;
 
         const arParent = await prisma.account.findFirstOrThrow({ where: { code: "112101" } });
         const custAcc = await prisma.account.create({
@@ -442,7 +436,6 @@ describe("Phase 5 — Sub-Ledger Controls, Fixed Assets, Approvals, Period Gover
         staffToken: adminTokenA,
         body: {
           customerId: customerIdA,
-          projectId: projectIdA,
           totalAmount: 300000,
           date: "2026-06-05",
           items: [{ description: "مبيعات جملة مرجعية", quantity: 100, unitPrice: 3000 }],
@@ -834,7 +827,6 @@ describe("Phase 5 — Sub-Ledger Controls, Fixed Assets, Approvals, Period Gover
         staffToken: adminTokenA,
         body: {
           vendorId,
-          projectId: projectIdA,
           purchaseOrderId: poId,
           totalAmount: 100000,
           date: "2026-06-10",
@@ -874,7 +866,6 @@ describe("Phase 5 — Sub-Ledger Controls, Fixed Assets, Approvals, Period Gover
         staffToken: adminTokenA,
         body: {
           vendorId,
-          projectId: projectIdA,
           purchaseOrderId: poId,
           totalAmount: 112000,
           date: "2026-06-11",
@@ -890,7 +881,6 @@ describe("Phase 5 — Sub-Ledger Controls, Fixed Assets, Approvals, Period Gover
         staffToken: adminTokenA,
         body: {
           vendorId,
-          projectId: projectIdA,
           purchaseOrderId: poId,
           isInventory: true,
           totalAmount: 100000,
@@ -911,7 +901,6 @@ describe("Phase 5 — Sub-Ledger Controls, Fixed Assets, Approvals, Period Gover
         staffToken: adminTokenA,
         body: {
           vendorId,
-          projectId: projectIdA,
           purchaseOrderId: poId,
           isInventory: true,
           totalAmount: 100000,
@@ -927,7 +916,6 @@ describe("Phase 5 — Sub-Ledger Controls, Fixed Assets, Approvals, Period Gover
         staffToken: adminTokenA,
         body: {
           vendorId,
-          projectId: projectIdA,
           billType: "CREDIT_NOTE",
           originalBillId: billJson.bill.id,
           debitAccountCode: "511101",
@@ -984,7 +972,6 @@ describe("Phase 5 — Sub-Ledger Controls, Fixed Assets, Approvals, Period Gover
         staffToken: adminTokenA,
         body: {
           customerId: customerIdA,
-          projectId: projectIdA,
           totalAmount: 60000,
           date: "2026-06-14",
           items: [{ description: "فاتورة 1", quantity: 10, unitPrice: 6000 }],
@@ -996,7 +983,6 @@ describe("Phase 5 — Sub-Ledger Controls, Fixed Assets, Approvals, Period Gover
         staffToken: adminTokenA,
         body: {
           customerId: customerIdA,
-          projectId: projectIdA,
           totalAmount: 50000,
           date: "2026-06-14",
           items: [{ description: "فاتورة 2", quantity: 10, unitPrice: 5000 }],
@@ -1076,7 +1062,6 @@ describe("Phase 5 — Sub-Ledger Controls, Fixed Assets, Approvals, Period Gover
         staffToken: adminTokenA,
         body: {
           customerId: customerIdA,
-          projectId: projectIdA,
           totalAmount: 40000,
           taxCodeId: vatCodeIdA,
           whtCodeId: whtCodeIdA,

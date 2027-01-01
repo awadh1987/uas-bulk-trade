@@ -336,13 +336,6 @@ export async function ensure6GenerationCoaHierarchy(client?: Db) {
         tx
       );
     }
-    const prjs = await tx.project.findMany({ where: { OR: [{ glAccountId: null }, { costCenterId: null }] } });
-    for (const p of prjs) {
-      await provisionEntityGen6AccountAndCostCenter(
-        { entityType: "PROJECT", entityId: p.id, nameAr: p.nameAr || p.name, nameEn: p.nameEn || p.name, costCenterId: p.costCenterId },
-        tx
-      );
-    }
     return { controls };
   };
   if (client && "$transaction" in client) return (client as typeof prisma).$transaction(run);

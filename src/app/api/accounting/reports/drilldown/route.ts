@@ -32,8 +32,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const accountCode = searchParams.get("accountCode") || undefined;
     const fromDate = searchParams.get("fromDate") || undefined;
     const toDate = searchParams.get("toDate") || undefined;
-    const projectId = searchParams.get("projectId") || undefined;
-    const subProjectId = searchParams.get("subProjectId") || undefined;
     const costCenterId = searchParams.get("costCenterId") || undefined;
 
     if (!accountId && !accountCode) {
@@ -45,8 +43,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       accountCode,
       fromDate,
       toDate,
-      projectId,
-      subProjectId,
       costCenterId,
     });
     return NextResponse.json({ lines });

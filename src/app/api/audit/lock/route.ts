@@ -101,61 +101,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       return NextResponse.json({ periodLockDate: nextLockDate, state });
     }
 
-    // 3. Legacy HarvestCycle toggle fallback (when neither periodId, periodCode, nor periodLockDate passed)
-    const key = String(body.key || "").trim();
-    const cycleId = String(body.cycleId || "").trim();
-    const [projectId, harvestName] = key.split("::");
-
-    if (!cycleId && (!projectId || !harvestName)) {
-      return jsonError("يرجى تحديد الفترة المحاسبية أو تاريخ القفل أو معرف الدورة", 400);
-    }
-
-    await prisma.$transaction(async (tx) => {
-      const cycle = cycleId
-        ? await tx.harvestCycle.findUnique({ where: { id: cycleId } })
-        : await tx.harvestCycle.findFirst({ where: { projectId, name: harvestName } });
-      if (!cycle) throw new Error("CYCLE_NOT_FOUND");
-
-      const nextLocked = !cycle.isLocked;
-      await tx.harvestCycle.update({
-        where: { id: cycle.id },
-        data: {
-          isLocked: nextLocked,
-          lockedByUserId: nextLocked ? actor.userId : null,
-          lockedById: nextLocked ? actor.userId : null,
-          lockedAt: nextLocked ? new Date() : null,
-        },
-      });
-
-      if (actor.userId) {
-        const actorUser = await tx.user.findUnique({ where: { id: actor.userId }, select: { id: true } });
-        if (actorUser) {
-          await tx.auditLog.create({
-            data: {
-              userId: actorUser.id,
-              action: "LOCK",
-              entity: "HarvestCycle",
-              entityId: cycle.id,
-              details: { projectId: cycle.projectId, name: cycle.name, isLocked: nextLocked },
-            },
-          });
-        }
-      }
-
-      await appendAuditLogTx(tx, {
-        ...actor,
-        actionType: nextLocked ? "إغلاق فترة الدورة 🔒" : "إعادة فتح فترة الدورة 🔓",
-        entityReference: cycle.id,
-        details: `المعرف: ${cycle.projectId}::${cycle.name}`,
-      });
-    });
-
-    const state = await getBootstrapState();
-    return NextResponse.json({ state });
+    return jsonError("يرجى تحديد الفترة المحاسبية أو تاريخ القفل", 400);
   } catch (error) {
-    if (error instanceof Error && error.message === "CYCLE_NOT_FOUND") {
-      return jsonError("الدورة غير موجودة", 404);
-    }
     if (error instanceof Error && error.message === "ACCOUNTING_PERIOD_NOT_FOUND") {
       return jsonError("الفترة المحاسبية غير موجودة", 404);
     }

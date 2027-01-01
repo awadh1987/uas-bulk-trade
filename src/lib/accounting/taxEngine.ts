@@ -195,7 +195,7 @@ export async function computeDocumentTaxTx(
 }
 
 export async function generateTaxSummaryReport(
-  filters: { fromDate?: string | Date; toDate?: string | Date; projectId?: string } = {},
+  filters: { fromDate?: string | Date; toDate?: string | Date; } = {},
   client: Db = prisma
 ) {
   const dateFilter: Prisma.DateTimeFilter = {};
@@ -223,7 +223,6 @@ export async function generateTaxSummaryReport(
       where: {
         status: { in: ["POSTED", "APPROVED", "PARTIALLY_PAID", "PAID"] },
         documentStatus: { in: ["POSTED", "APPROVED"] },
-        ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
         ...(filters.fromDate || filters.toDate ? { date: dateFilter } : {}),
       },
       select: {
@@ -242,7 +241,6 @@ export async function generateTaxSummaryReport(
       where: {
         status: { in: ["POSTED", "APPROVED", "PARTIALLY_PAID", "PAID"] },
         documentStatus: { in: ["POSTED", "APPROVED"] },
-        ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
         ...(filters.fromDate || filters.toDate ? { date: dateFilter } : {}),
       },
       select: {
@@ -260,7 +258,6 @@ export async function generateTaxSummaryReport(
     client.operatingExpense.findMany({
       where: {
         documentStatus: { in: ["POSTED", "APPROVED"] },
-        ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
       },
       select: {
         id: true,
@@ -298,7 +295,6 @@ export async function generateTaxSummaryReport(
         entryType: { not: "YEAR_END_CLOSING" },
         ...(filters.fromDate || filters.toDate ? { date: dateFilter } : {}),
       },
-      ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
     },
     include: { account: { select: { code: true } } },
   });

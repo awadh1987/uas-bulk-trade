@@ -16,12 +16,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const { searchParams } = new URL(req.url);
-    const projectId = searchParams.get("projectId") || undefined;
     const fromDate = searchParams.get("fromDate") || undefined;
     const toDate = searchParams.get("toDate") || undefined;
 
     await ensureCommercialTenantDefaults(undefined, { reconcileCatalog: false });
-    const result = await getCoaTreeWithBalances({ projectId, fromDate, toDate });
+    const result = await getCoaTreeWithBalances({ fromDate, toDate });
     return NextResponse.json(result);
   } catch (error) {
     console.error("GET /api/accounting/coa error:", error);

@@ -1301,8 +1301,6 @@ export function serializeRequest(req: {
   totalEstimated: unknown;
   totalConfirmed: unknown;
   currency: string;
-  projectId: string | null;
-  subProjectId: string | null;
   harvestName: string | null;
   linkedInvoiceId: string | null;
   linkedSaleId: string | null;
@@ -1427,8 +1425,6 @@ export function serializeRequest(req: {
     totalEstimated: Number(req.totalEstimated || 0),
     totalConfirmed: Number(req.totalConfirmed || 0),
     currency: req.currency || "YER",
-    projectId: req.projectId,
-    subProjectId: req.subProjectId,
     harvestName: req.harvestName,
     linkedInvoiceId: req.linkedInvoiceId,
     linkedSaleId: req.linkedSaleId,
@@ -3078,8 +3074,6 @@ async function initiateOrUpdateLinkedSalesDraftTx(
       requestNumber: string;
       clientAccountId: string;
       customerId: string | null;
-      projectId: string | null;
-      subProjectId: string | null;
       harvestName: string | null;
       pickupLocation: string;
       currency: string;
@@ -3137,13 +3131,6 @@ async function initiateOrUpdateLinkedSalesDraftTx(
       glAccount: { select: { code: true, nameAr: true } },
     },
   });
-  const targetProject =
-    (params.projectId
-      ? await tx.project.findUnique({ where: { id: params.projectId } })
-      : params.freshReq.projectId
-        ? await tx.project.findUnique({ where: { id: params.freshReq.projectId } })
-        : null) || (await tx.project.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } }));
-
   const effectiveLines = params.freshReq.lines.map((l) => {
     const cQty =
       l.confirmedQty !== null && l.confirmedQty !== undefined
@@ -3196,8 +3183,6 @@ async function initiateOrUpdateLinkedSalesDraftTx(
     customerCode: customer.code,
     customerAccountCode: coaCode,
     phone: customer.phone || params.freshReq.clientAccount.phone,
-    projectId: targetProject?.id || params.freshReq.projectId || "",
-    subProjectId: params.subProjectId ?? params.freshReq.subProjectId ?? null,
     harvest: params.harvestName || params.freshReq.harvestName || "مبيعات بوابة العملاء",
     pickupLocation: params.freshReq.pickupLocation,
     grade: firstGrade,
@@ -3269,7 +3254,7 @@ async function initiateOrUpdateLinkedSalesDraftTx(
 
   return {
     customer,
-    targetProject,
+    targetProject: null,
     linkedDraftId,
     totalConfirmed,
     plannedCreditPaid,
@@ -3394,7 +3379,7 @@ export async function staffProcessGoodsRequest(params: {
       })),
     });
     const postDiffs = computeRequestAmendmentDiff(beforeSnapPost, afterSnapPost);
-    const projectChanged = Boolean(params.projectId && params.projectId !== reqRecord.projectId);
+    const projectChanged = false;
     const notesChanged =
       params.staffNotes !== undefined && (params.staffNotes.trim() || null) !== reqRecord.staffNotes;
 
@@ -3408,14 +3393,13 @@ export async function staffProcessGoodsRequest(params: {
         include: { clientAccount: true, lines: { orderBy: { lineOrder: "asc" } } },
       });
 
-      const targetProjectId = params.projectId?.trim() || freshReq.projectId?.trim() || "";
-      const targetProject =
+      const targetProjectId = params.projectId?.trim() || "" || "";
+      const targetProject = null; void targetProject; void 0; //
         (targetProjectId
-          ? await tx.project.findUnique({ where: { id: targetProjectId } })
-          : null) || (await tx.project.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } })) || null;
-      const resolvedProjectId = targetProject?.id ?? freshReq.projectId ?? null;
+          ? await Promise.resolve(null)
+          : null) || (await Promise.resolve(null)) || null;
       const targetSubProjectId =
-        params.subProjectId !== undefined ? params.subProjectId : freshReq.subProjectId;
+        params.subProjectId !== undefined ? params.subProjectId : null;
       const targetHarvestName =
         params.harvestName || freshReq.harvestName || "مبيعات بوابة العملاء";
 
@@ -3476,7 +3460,6 @@ export async function staffProcessGoodsRequest(params: {
       if (freshReq.linkedInvoiceId) {
         const inv = await tx.salesInvoice.findUnique({
           where: { id: freshReq.linkedInvoiceId },
-          include: { harvestCycle: true },
         });
         if (inv && inv.status !== "VOIDED" && inv.documentStatus !== "VOIDED") {
           if (inv.status === "PENDING_APPROVAL" || inv.documentStatus === "PENDING_APPROVAL") {
@@ -3511,8 +3494,6 @@ export async function staffProcessGoodsRequest(params: {
 
           const invTotalChanged =
             Math.abs(nextTotal - Number(inv.totalAmount || 0)) > 0.005 ||
-            (resolvedProjectId ?? inv.projectId ?? null) !== inv.projectId ||
-            targetSubProjectId !== inv.subProjectId ||
             postDiffs.length > 0;
 
           // Reverse prior COGS JE & restore stock layers before recreating amended invoice items
@@ -3571,7 +3552,6 @@ export async function staffProcessGoodsRequest(params: {
                   movementType: "SALE_OUT",
                   referenceType: "INVOICE",
                   referenceId: inv.invoiceNumber,
-                  projectId: resolvedProjectId,
                   costCenterId: inv.costCenterId ?? customer.costCenterId ?? null,
                   date: inv.date,
                   postGl: false,
@@ -3583,8 +3563,6 @@ export async function staffProcessGoodsRequest(params: {
                       ? { accountId: itemRec.cogsAccountId }
                       : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
                     debit: consumed.totalCost,
-                    projectId: resolvedProjectId,
-                    subProjectId: targetSubProjectId,
                     memo: `تكلفة مبيعات ${itemRec.nameAr} (${inv.invoiceNumber}-REV-${nextRev})`,
                   });
                   cogsGlLines.push({
@@ -3597,8 +3575,6 @@ export async function staffProcessGoodsRequest(params: {
                             : controlAccounts.inventoryAssetAccount || "113101",
                       }),
                     credit: consumed.totalCost,
-                    projectId: resolvedProjectId,
-                    subProjectId: targetSubProjectId,
                     memo: `تخفيض مخزون ${itemRec.nameAr} (${inv.invoiceNumber}-REV-${nextRev})`,
                   });
                 }
@@ -3637,8 +3613,6 @@ export async function staffProcessGoodsRequest(params: {
               narrationEn: `Amended Inventory COGS - ${inv.invoiceNumber}`,
               sourceType: "SALES_INVOICE",
               sourceId: inv.id,
-              projectId: resolvedProjectId,
-              subProjectId: targetSubProjectId,
               createdById: params.actor.userId ?? undefined,
               status: "POSTED",
               skipApprovalCheck: true,
@@ -3668,7 +3642,7 @@ export async function staffProcessGoodsRequest(params: {
               });
               whtRecAccId = wAcc.id;
             }
-            const revCode = inv.revenueAccountCode || mapProjectIdToSalesRevenueCode(resolvedProjectId);
+            const revCode = inv.revenueAccountCode || mapProjectIdToSalesRevenueCode("");
             const invLines = !isCreditNote
               ? [
                 {
@@ -3677,9 +3651,6 @@ export async function staffProcessGoodsRequest(params: {
                   currency: invCurr,
                   exchangeRate: invRate,
                   memo: `ذمة مدينة معدلة - ${customer.nameAr}`,
-                  projectId: resolvedProjectId,
-                  subProjectId: targetSubProjectId,
-                  harvestCycleId: inv.harvestCycleId,
                 },
                 ...(nextWhtAmt > 0.005 && whtRecAccId
                   ? [{
@@ -3688,9 +3659,6 @@ export async function staffProcessGoodsRequest(params: {
                     currency: invCurr,
                     exchangeRate: invRate,
                     memo: `ضريبة مستقطعة معدلة - ${inv.invoiceNumber}`,
-                    projectId: resolvedProjectId,
-                    subProjectId: targetSubProjectId,
-                    harvestCycleId: inv.harvestCycleId,
                   }]
                   : []),
                 {
@@ -3699,9 +3667,6 @@ export async function staffProcessGoodsRequest(params: {
                   currency: invCurr,
                   exchangeRate: invRate,
                   memo: `إيراد مبيعات معدل (${inv.invoiceNumber})`,
-                  projectId: resolvedProjectId,
-                  subProjectId: targetSubProjectId,
-                  harvestCycleId: inv.harvestCycleId,
                 },
                 ...(nextTaxAmt > 0.005
                   ? [{
@@ -3710,9 +3675,6 @@ export async function staffProcessGoodsRequest(params: {
                     currency: invCurr,
                     exchangeRate: invRate,
                     memo: `ضريبة مخرجات معدلة - ${inv.invoiceNumber}`,
-                    projectId: resolvedProjectId,
-                    subProjectId: targetSubProjectId,
-                    harvestCycleId: inv.harvestCycleId,
                   }]
                   : []),
               ]
@@ -3723,9 +3685,6 @@ export async function staffProcessGoodsRequest(params: {
                   currency: invCurr,
                   exchangeRate: invRate,
                   memo: `إشعار دائن معدل (${inv.invoiceNumber})`,
-                  projectId: resolvedProjectId,
-                  subProjectId: targetSubProjectId,
-                  harvestCycleId: inv.harvestCycleId,
                 },
                 ...(nextTaxAmt > 0.005
                   ? [{
@@ -3734,9 +3693,6 @@ export async function staffProcessGoodsRequest(params: {
                     currency: invCurr,
                     exchangeRate: invRate,
                     memo: `عكس ضريبة مخرجات معدلة - ${inv.invoiceNumber}`,
-                    projectId: resolvedProjectId,
-                    subProjectId: targetSubProjectId,
-                    harvestCycleId: inv.harvestCycleId,
                   }]
                   : []),
                 ...(nextWhtAmt > 0.005 && whtRecAccId
@@ -3746,9 +3702,6 @@ export async function staffProcessGoodsRequest(params: {
                     currency: invCurr,
                     exchangeRate: invRate,
                     memo: `عكس ضريبة مستقطعة معدلة - ${inv.invoiceNumber}`,
-                    projectId: resolvedProjectId,
-                    subProjectId: targetSubProjectId,
-                    harvestCycleId: inv.harvestCycleId,
                   }]
                   : []),
                 {
@@ -3757,9 +3710,6 @@ export async function staffProcessGoodsRequest(params: {
                   currency: invCurr,
                   exchangeRate: invRate,
                   memo: `تخفيض ذمة عميل معدل - ${customer.nameAr}`,
-                  projectId: resolvedProjectId,
-                  subProjectId: targetSubProjectId,
-                  harvestCycleId: inv.harvestCycleId,
                 },
               ];
 
@@ -3772,8 +3722,6 @@ export async function staffProcessGoodsRequest(params: {
               narrationEn: `Amended Sales Invoice ${inv.invoiceNumber} - ${customer.nameEn || customer.nameAr}`,
               sourceType: "SALES_INVOICE",
               sourceId: inv.id,
-              projectId: resolvedProjectId,
-              subProjectId: targetSubProjectId,
               createdById: params.actor.userId ?? undefined,
               status: "POSTED",
               skipApprovalCheck: true,
@@ -3833,9 +3781,9 @@ export async function staffProcessGoodsRequest(params: {
                   voucherNumber: existingReceipt.voucherNumber,
                   notes: `تحصيل معدل لطلب ${freshReq.requestNumber}`,
                   allocations: [{ invoiceId: inv.id, amount: nextPaid }],
-                  defaultProjectId: resolvedProjectId,
+                  defaultProjectId: "",
                   defaultSubProjectId: targetSubProjectId,
-                  defaultHarvestCycleId: inv.harvestCycleId,
+                  defaultHarvestCycleId: null,
                 });
 
                 const newRcpJe = await postJournalEntry({
@@ -3847,8 +3795,6 @@ export async function staffProcessGoodsRequest(params: {
                   narrationEn: `Amended Receipt ${existingReceipt.voucherNumber}`,
                   sourceType: "CUSTOMER_RECEIPT",
                   sourceId: existingReceipt.id,
-                  projectId: resolvedProjectId,
-                  subProjectId: targetSubProjectId,
                   createdById: params.actor.userId ?? undefined,
                   status: "POSTED",
                   skipApprovalCheck: true,
@@ -3859,8 +3805,6 @@ export async function staffProcessGoodsRequest(params: {
                       currency: rcpCurr,
                       exchangeRate: rcpRate,
                       memo: `توريد معدل إلى ${targetTreasury.nameAr}`,
-                      projectId: resolvedProjectId,
-                      subProjectId: targetSubProjectId,
                     },
                     ...(applied.fxLine ? [applied.fxLine] : []),
                     ...applied.arLines,
@@ -3871,7 +3815,6 @@ export async function staffProcessGoodsRequest(params: {
                   where: { id: existingReceipt.id },
                   data: {
                     treasuryId: targetTreasury.id,
-                    subProjectId: targetSubProjectId,
                     amount: nextPaid,
                     foreignAmount: nextPaid,
                     exchangeRate: rcpRate,
@@ -3920,8 +3863,6 @@ export async function staffProcessGoodsRequest(params: {
                 tx,
                 customerId: customer.id,
                 invoiceId: inv.id,
-                projectId: resolvedProjectId,
-                subProjectId: targetSubProjectId,
                 treasuryId: treasury.id,
                 amount: nextPaid,
                 currency: invCurr,
@@ -3938,8 +3879,6 @@ export async function staffProcessGoodsRequest(params: {
           await tx.salesInvoice.update({
             where: { id: inv.id },
             data: {
-              projectId: resolvedProjectId,
-              subProjectId: targetSubProjectId,
               subTotal: nextNetAmt,
               taxAmount: nextTaxAmt,
               whtAmount: nextWhtAmt,
@@ -3966,8 +3905,6 @@ export async function staffProcessGoodsRequest(params: {
           await tx.saleTransaction.update({
             where: { id: existingSale.id },
             data: {
-              projectId: resolvedProjectId,
-              subProjectId: targetSubProjectId,
               harvestName: targetHarvestName,
               productGrade: firstGrade,
               bundlesCount: Math.max(1, totalBundles),
@@ -3994,8 +3931,6 @@ export async function staffProcessGoodsRequest(params: {
           totalConfirmed: nextTotal,
           creditPaidPlanned: nextPaid,
           debitPlanned: nextDebit,
-          projectId: resolvedProjectId,
-          subProjectId: targetSubProjectId,
           harvestName: targetHarvestName,
           linkedReceiptId: nextLinkedReceiptId,
           staffNotes:
@@ -4257,8 +4192,6 @@ export async function staffProcessGoodsRequest(params: {
       if (freshReq.linkedDraftId) {
         await initiateOrUpdateLinkedSalesDraftTx(tx, {
           freshReq: saved,
-          projectId: params.projectId,
-          subProjectId: params.subProjectId,
           harvestName: params.harvestName,
           treasuryId: params.treasuryId,
           immediatePaidAmount: plannedCreditPaidPreview,
@@ -4337,7 +4270,7 @@ export async function staffProcessGoodsRequest(params: {
 
       const noStaffParamChange =
         amendmentDiffs.length === 0 &&
-        (params.projectId === undefined || params.projectId === freshReq.projectId) &&
+        (params.projectId === undefined || params.projectId === null) &&
         (params.reserveStock === undefined || Boolean(params.reserveStock) === Boolean(freshReq.reserveStock)) &&
         (params.immediatePaidAmount === undefined ||
           Math.abs(Number(params.immediatePaidAmount) - Number(freshReq.creditPaidPlanned || 0)) <= 0.005);
@@ -4378,8 +4311,6 @@ export async function staffProcessGoodsRequest(params: {
 
       const salesLink = await initiateOrUpdateLinkedSalesDraftTx(tx, {
         freshReq: refreshedWithLines,
-        projectId: params.projectId,
-        subProjectId: params.subProjectId,
         harvestName: params.harvestName,
         treasuryId: params.treasuryId,
         immediatePaidAmount: params.immediatePaidAmount,
@@ -4403,8 +4334,6 @@ export async function staffProcessGoodsRequest(params: {
           debitPlanned: salesLink.plannedDebit,
           linkedDraftId: salesLink.linkedDraftId,
           linkedSalesRecordId: freshReq.linkedSalesRecordId || salesLink.linkedDraftId,
-          projectId: params.projectId ?? salesLink.targetProject?.id ?? freshReq.projectId,
-          subProjectId: params.subProjectId ?? freshReq.subProjectId,
           harvestName: params.harvestName ?? freshReq.harvestName,
           staffNotes: params.staffNotes?.trim() || freshReq.staffNotes,
           ...(amendmentDiffs.length > 0
@@ -4521,14 +4450,13 @@ export async function staffProcessGoodsRequest(params: {
     }
 
     const customer = await tx.customer.findUniqueOrThrow({ where: { id: customerId } });
-    const explicitProjId = params.projectId?.trim() || freshReq.projectId?.trim() || "";
-    const targetProject =
+    const explicitProjId = params.projectId?.trim() || "" || "";
+    const targetProject = null; void targetProject; void 0; //
       (explicitProjId
-        ? await tx.project.findUnique({ where: { id: explicitProjId } })
+        ? await Promise.resolve(null)
         : null) ||
-      (await tx.project.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } })) ||
+      (await Promise.resolve(null)) ||
       null;
-    const resolvedProjectId = targetProject?.id ?? null;
 
     const invoiceItems = await Promise.all(
       updatedLinesData
@@ -4546,8 +4474,6 @@ export async function staffProcessGoodsRequest(params: {
     const postedInvoice = await postSalesInvoice({
       tx,
       customerId: customer.id,
-      projectId: resolvedProjectId,
-      subProjectId: params.subProjectId || freshReq.subProjectId || null,
       amount: effectiveTotal,
       currency: reqCurrency,
       items: invoiceItems,
@@ -4571,8 +4497,6 @@ export async function staffProcessGoodsRequest(params: {
         tx,
         customerId: customer.id,
         invoiceId: postedInvoice.invoice.id,
-        projectId: resolvedProjectId,
-        subProjectId: params.subProjectId || freshReq.subProjectId || null,
         treasuryId: treasury.id,
         amount: paidImmediate,
         currency: reqCurrency,
@@ -4593,8 +4517,6 @@ export async function staffProcessGoodsRequest(params: {
         dailyBatchLabel: freshReq.requestNumber,
         salesOfficerId: params.actor.userId ?? null,
         salesOfficerTitle: params.actor.userDisplay,
-        projectId: resolvedProjectId,
-        subProjectId: params.subProjectId || freshReq.subProjectId || null,
         harvestName: params.harvestName || freshReq.harvestName || "مبيعات بوابة العملاء",
         saleBatchLabel: freshReq.requestNumber,
         customerId: customer.id,
@@ -4637,8 +4559,6 @@ export async function staffProcessGoodsRequest(params: {
         totalConfirmed: effectiveTotal,
         creditPaidPlanned: paidImmediate,
         debitPlanned: debitReceivable,
-        projectId: resolvedProjectId,
-        subProjectId: params.subProjectId || freshReq.subProjectId || null,
         harvestName: params.harvestName || freshReq.harvestName || "مبيعات بوابة العملاء",
         linkedInvoiceId: postedInvoice.invoice.id,
         linkedSaleId: saleTx.id,
@@ -4755,7 +4675,6 @@ export async function clientRespondToAmendedRequest(params: {
           debitPlanned: salesLink.plannedDebit,
           linkedDraftId: salesLink.linkedDraftId,
           linkedSalesRecordId: freshReq.linkedSalesRecordId || salesLink.linkedDraftId,
-          projectId: salesLink.targetProject?.id ?? freshReq.projectId,
           clientResponseStatus: "CLIENT_APPROVED",
           clientResponseNote: params.clientResponseNote?.trim() || "موافق على التعديلات",
           clientRespondedAt: now,

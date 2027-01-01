@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useEffect, useMemo, useState } from "react";
+import { useId, useEffect, useState } from "react";
 import {
   ArcElement,
   BarElement,
@@ -22,7 +22,7 @@ import {
   resolveLetterheadFromProfile,
   type UasPrintDocumentSpec,
 } from "@/lib/print/uasDocumentPrinter";
-import type { UasEnterpriseProfile, UasProject } from "@/types/uas";
+import type { UasEnterpriseProfile } from "@/types/uas";
 import { GlBudgetsSubPanel } from "@/components/GlBudgetsSubPanel";
 
 function createReportIdempotencyKey(prefix: string): string {
@@ -47,43 +47,6 @@ interface TrialBalanceRow {
   netCredit: number;
 }
 
-interface ProjectBreakdownRow {
-  projectId: string;
-  code: string;
-  nameAr: string;
-  nameEn: string;
-  budgetTotal: number;
-  revenue: number;
-  cogs: number;
-  operatingExpenses: number;
-  actualCost: number;
-  netProfit: number;
-  variance: number;
-  utilizationPct: number;
-  isOverBudget: boolean;
-}
-
-interface SubProjectBreakdownRow {
-  subProjectId: string;
-  projectId: string;
-  projectCode?: string;
-  projectNameAr?: string;
-  code: string;
-  nameAr: string;
-  nameEn?: string | null;
-  budgetTotal: number;
-  budget: number;
-  revenue: number;
-  cogs: number;
-  operatingExpenses: number;
-  actualCost: number;
-  netProfit: number;
-  variance: number;
-  utilizationPct: number;
-  isOverBudget: boolean;
-  status?: string;
-}
-
 interface TrialBalancePayload {
   rows: TrialBalanceRow[];
   totalDebits: number;
@@ -106,8 +69,6 @@ interface IncomeStatementPayload {
   totalOtherExpenses?: number;
   totalExpenses: number;
   netProfit: number;
-  projectBreakdown: ProjectBreakdownRow[];
-  subProjectBreakdown?: SubProjectBreakdownRow[];
   comparative?: Omit<IncomeStatementPayload, "comparative"> | null;
 }
 
@@ -808,11 +769,11 @@ export function buildFinancialReportPrintSpec(
     };
   }
 
-  if (reportTab === "budget" && input.pl) {
-    const pl = input.pl;
+  if (reportTab === "budget" && input.ccReport) {
+    const cc = input.ccReport;
     return {
-      titleAr: "تقرير الموازنة التقديرية مقابل الأداء الفعلي",
-      titleEn: "Budget vs Actual Variance Report",
+      titleAr: "تقرير الموازنة التقديرية ومراكز التكلفة",
+      titleEn: "Budget & Cost Centers Variance Report",
       documentNumber: `RPT-BUD-${todayStr}`,
       costCenter: ccLabel,
       currency: cur,
@@ -822,25 +783,21 @@ export function buildFinancialReportPrintSpec(
       metadata: periodMeta,
       tables: [
         {
-          headingAr: "تحليل الموازنة حسب المشاريع",
-          headingEn: "Project Variance",
+          headingAr: "تحليل مراكز التكلفة",
+          headingEn: "Cost Center Variance",
           columns: [
             { key: "code", labelAr: "الرمز", labelEn: "Code" },
-            { key: "nameAr", labelAr: "المشروع", labelEn: "Project" },
-            { key: "budget", labelAr: "الموازنة", labelEn: "Budget", numeric: true },
-            { key: "actual", labelAr: "الفعلي", labelEn: "Actual", numeric: true },
-            { key: "variance", labelAr: "الانحراف", labelEn: "Variance", numeric: true },
+            { key: "nameAr", labelAr: "مركز التكلفة", labelEn: "Cost Center" },
             { key: "revenue", labelAr: "الإيرادات", labelEn: "Revenue", numeric: true },
+            { key: "expenses", labelAr: "المصروفات", labelEn: "Expenses", numeric: true },
             { key: "netProfit", labelAr: "الصافي", labelEn: "Net", numeric: true },
           ],
-          rows: pl.projectBreakdown.map((p) => ({
-            code: p.code,
-            nameAr: p.nameAr,
-            budget: fmtAmt(p.budgetTotal),
-            actual: fmtAmt(p.actualCost),
-            variance: fmtAmt(p.variance),
-            revenue: fmtAmt(p.revenue),
-            netProfit: fmtAmt(p.netProfit),
+          rows: (cc.rows || []).map((r) => ({
+            code: r.code,
+            nameAr: r.nameAr,
+            revenue: fmtAmt(r.revenue),
+            expenses: fmtAmt(r.expense),
+            netProfit: fmtAmt(r.revenue - r.expense),
           })),
         },
       ],
@@ -1028,9 +985,6 @@ export function buildFinancialReportPrintSpec(
 }
 
 interface FinancialReportsTabProps {
-  projects: UasProject[];
-  selectedProjectId: string;
-  selectedSubProjectId?: string;
   enterpriseProfile?: UasEnterpriseProfile | null;
   exchangeRates?: { SAR?: number; USD?: number };
   readOnly?: boolean;
@@ -1040,9 +994,6 @@ interface FinancialReportsTabProps {
 }
 
 export function FinancialReportsTab({
-  projects,
-  selectedProjectId,
-  selectedSubProjectId = "ALL",
   enterpriseProfile,
   exchangeRates,
   readOnly = false,
@@ -1068,11 +1019,6 @@ export function FinancialReportsTab({
   const [compareEnabled, setCompareEnabled] = useState(false);
   const [compareFromDate, setCompareFromDate] = useState("");
   const [compareToDate, setCompareToDate] = useState("");
-  const [projectIdOverride, setProjectIdOverride] = useState<string | null>(null);
-  const [subProjectIdOverride, setSubProjectIdOverride] = useState<string | null>(null);
-
-  const localProjectId = projectIdOverride ?? selectedProjectId ?? "ALL";
-  const localSubProjectId = subProjectIdOverride ?? selectedSubProjectId ?? "ALL";
   const [coaLevel, setCoaLevel] = useState(6);
 
   const [tb, setTb] = useState<TrialBalancePayload | null>(null);
@@ -1123,21 +1069,11 @@ export function FinancialReportsTab({
   const [refreshTick, setRefreshTick] = useState(0);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
 
-  const availableSubProjects = useMemo(() => {
-    if (!localProjectId || localProjectId === "ALL") {
-      return projects.flatMap((p) => p.subProjects || []);
-    }
-    const current = projects.find((p) => p.id === localProjectId);
-    return current?.subProjects || [];
-  }, [projects, localProjectId]);
-
   useEffect(() => {
     let active = true;
     const qs = new URLSearchParams();
     if (fromDate) qs.set("fromDate", fromDate);
     if (toDate) qs.set("toDate", toDate);
-    if (localProjectId && localProjectId !== "ALL") qs.set("projectId", localProjectId);
-    if (localSubProjectId && localSubProjectId !== "ALL") qs.set("subProjectId", localSubProjectId);
     if (costCenterFilter && costCenterFilter !== "ALL") qs.set("costCenterId", costCenterFilter);
     if (compareEnabled && compareFromDate) qs.set("compareFromDate", compareFromDate);
     if (compareEnabled && compareToDate) qs.set("compareToDate", compareToDate);
@@ -1194,8 +1130,6 @@ export function FinancialReportsTab({
     compareEnabled,
     compareFromDate,
     compareToDate,
-    localProjectId,
-    localSubProjectId,
     costCenterFilter,
     coaLevel,
     agingType,
@@ -1260,8 +1194,6 @@ export function FinancialReportsTab({
       const qs = new URLSearchParams({ accountCode });
       if (fromDate) qs.set("fromDate", fromDate);
       if (toDate) qs.set("toDate", toDate);
-      if (localProjectId && localProjectId !== "ALL") qs.set("projectId", localProjectId);
-      if (localSubProjectId && localSubProjectId !== "ALL") qs.set("subProjectId", localSubProjectId);
       if (costCenterFilter && costCenterFilter !== "ALL") qs.set("costCenterId", costCenterFilter);
       const res = await fetch(`/api/accounting/reports/drilldown?${qs.toString()}`, { cache: "no-store" });
       if (res.ok) {
@@ -1498,25 +1430,19 @@ export function FinancialReportsTab({
     onToast(`✅ تم تصدير القوائم المالية إلى Excel (${displayCurrencyCode}) بصيغة RTL ومعادلات SUM`);
   }
 
-  const budgetChartData = pl
+  const budgetChartData = ccReport && (ccReport.rows?.length || 0) > 0
     ? {
-      labels: pl.projectBreakdown.map((p) => p.nameAr),
+      labels: ccReport.rows.map((r) => r.nameAr),
       datasets: [
         {
-          label: "الموازنة (Budget)",
-          data: pl.projectBreakdown.map((p) => p.budgetTotal),
-          backgroundColor: "#94a3b8",
-          borderRadius: 6,
-        },
-        {
-          label: "التكاليف الفعلية (Actual)",
-          data: pl.projectBreakdown.map((p) => p.actualCost),
+          label: "المصروفات (Expenses)",
+          data: ccReport.rows.map((r) => r.expense),
           backgroundColor: "#f59e0b",
           borderRadius: 6,
         },
         {
           label: "الإيرادات (Revenue)",
-          data: pl.projectBreakdown.map((p) => p.revenue),
+          data: ccReport.rows.map((r) => r.revenue),
           backgroundColor: "#10b981",
           borderRadius: 6,
         },
@@ -1554,7 +1480,7 @@ export function FinancialReportsTab({
             </div>
             <div>
               <h2 className="text-base font-extrabold">
-                القوائم المالية الفورية وموازنة المشاريع (Financial Statements)
+                القوائم المالية الفورية ومراكز التكلفة (Instant Financial Statements &amp; Cost Centers)
               </h2>
               <p className="text-xs text-slate-500">
                 مستخرجة لحظياً من قيود الأستاذ العام المرحلة فقط (Posted JournalEntryLines).
@@ -1671,47 +1597,20 @@ export function FinancialReportsTab({
         </div>
 
         {/* Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 text-xs no-print">
-          <select id={`${formUid}-f2`} name="select_field_2" aria-label="اختيار قيمة"
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs no-print">
+          <select id={`${formUid}-f2`} name="select_field_2" aria-label="كافة مراكز التكلفة"
             value={costCenterFilter}
             onChange={(e) => setCostCenterFilter(e.target.value)}
             className="w-full min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
           >
-            <option value="ALL">كافة مراكز التكلفة / All Cost Centers</option>
+            <option value="ALL">كافة مراكز التكلفة</option>
             {costCenterList.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.code} • {c.nameAr}
               </option>
             ))}
           </select>
-          <select id={`${formUid}-f3`} name="select_field_3" aria-label="اختيار قيمة"
-            value={localProjectId}
-            onChange={(e) => {
-              setProjectIdOverride(e.target.value);
-              setSubProjectIdOverride("ALL");
-            }}
-            className="w-full min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          >
-            <option value="ALL">كافة المشاريع (قوائم موحدة)</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <select id={`${formUid}-f4`} name="select_field_4" aria-label="اختيار قيمة"
-            value={localSubProjectId}
-            onChange={(e) => setSubProjectIdOverride(e.target.value)}
-            className="w-full min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          >
-            <option value="ALL">كافة القطاعات الفرعية</option>
-            {availableSubProjects.map((sp) => (
-              <option key={sp.id} value={sp.id}>
-                {sp.code} - {sp.nameAr}
-              </option>
-            ))}
-          </select>
-          <select id={`${formUid}-f5`} name="select_field_5" aria-label="اختيار قيمة"
+          <select id={`${formUid}-f5`} name="select_field_5" aria-label="مستوى العرض (الجيل)"
             value={coaLevel}
             onChange={(e) => setCoaLevel(Number(e.target.value))}
             className="w-full min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -2206,125 +2105,14 @@ export function FinancialReportsTab({
           </div>
         )}
 
-        {/* 4. BUDGET VS ACTUAL */}
-        {!loading && reportTab === "budget" && pl && (
+        {/* 4. BUDGET VS ACTUAL (COST CENTERS) */}
+        {!loading && reportTab === "budget" && (
           <div className="space-y-5 text-xs">
             {budgetChartData && (
               <div className="h-72 p-3 rounded-2xl border">
                 <Bar data={budgetChartData} options={{ responsive: true, maintainAspectRatio: false }} />
               </div>
             )}
-            <div className="overflow-x-auto">
-              <table className="w-full text-start border-collapse">
-                <thead>
-                  <tr className="border-b text-slate-500">
-                    <th className="py-2">الرمز</th>
-                    <th className="py-2">المشروع</th>
-                    <th className="py-2">الموازنة التقديرية</th>
-                    <th className="py-2">التكاليف الفعلية</th>
-                    <th className="py-2">الانحراف (Variance)</th>
-                    <th className="py-2">نسبة الاستهلاك</th>
-                    <th className="py-2">الإيرادات</th>
-                    <th className="py-2">صافي الربح</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {pl.projectBreakdown.map((p) => (
-                    <tr key={p.projectId}>
-                      <td className="py-2.5 font-mono font-bold">{p.code}</td>
-                      <td className="py-2.5 font-extrabold">{p.nameAr}</td>
-                      <td className="py-2.5 font-mono"><bdi dir="ltr">{fmtNum(p.budgetTotal)}</bdi></td>
-                      <td className="py-2.5 font-mono text-amber-700 font-bold"><bdi dir="ltr">{fmtNum(p.actualCost)}</bdi></td>
-                      <td className={`py-2.5 font-mono font-bold ${p.isOverBudget ? "text-rose-600" : "text-emerald-600"}`}>
-                        <bdi dir="ltr">{fmtNum(p.variance)}</bdi>
-                      </td>
-                      <td className="py-2.5">
-                        <span
-                          className={`px-2 py-0.5 rounded-full font-bold ${p.isOverBudget ? "bg-rose-100 text-rose-800" : "bg-emerald-100 text-emerald-800"
-                            }`}
-                        >
-                          <bdi dir="ltr">{p.utilizationPct.toFixed(1)}%</bdi>
-                        </span>
-                      </td>
-                      <td className="py-2.5 font-mono text-emerald-700 font-bold"><bdi dir="ltr">{fmtNum(p.revenue)}</bdi></td>
-                      <td className="py-2.5 font-mono font-extrabold"><bdi dir="ltr">{fmtNum(p.netProfit)}</bdi></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Sub-Projects / Cost Centers Breakdown */}
-            {pl.subProjectBreakdown && pl.subProjectBreakdown.length > 0 && (
-              <div className="pt-6 border-t border-slate-200">
-                <div className="flex items-center justify-between mb-3">
-                  <h4 className="text-sm font-black text-slate-800">
-                    تحليل القطاعات والمشاريع الفرعية ومراكز التكلفة (Sub-Projects & Cost Centers)
-                  </h4>
-                  <span className="text-xs text-slate-500 font-mono">
-                    {pl.subProjectBreakdown.length} قطاعات فرعية
-                  </span>
-                </div>
-                <div className="overflow-x-auto rounded-xl border border-slate-200">
-                  <table className="w-full text-start border-collapse">
-                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                      <tr>
-                        <th className="py-2.5 px-3">رمز القطاع</th>
-                        <th className="py-2.5 px-3">القطاع الفرعي</th>
-                        <th className="py-2.5 px-3">المشروع الأب</th>
-                        <th className="py-2.5 px-3">الموازنة التقديرية</th>
-                        <th className="py-2.5 px-3">المصروف الفعلي</th>
-                        <th className="py-2.5 px-3">الانحراف (Variance)</th>
-                        <th className="py-2.5 px-3">نسبة الاستهلاك</th>
-                        <th className="py-2.5 px-3">الإيرادات</th>
-                        <th className="py-2.5 px-3">صافي الربح</th>
-                        <th className="py-2.5 px-3">هامش الربح %</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {pl.subProjectBreakdown.map((sp) => {
-                        const budget = sp.budgetTotal ?? sp.budget ?? 0;
-                        const marginPct =
-                          sp.revenue > 0 ? (sp.netProfit / sp.revenue) * 100 : 0;
-                        return (
-                          <tr key={sp.subProjectId} className="hover:bg-slate-50/70 transition-colors">
-                            <td className="py-2.5 px-3 font-mono font-bold text-sky-700">{sp.code}</td>
-                            <td className="py-2.5 px-3 font-bold text-slate-900">{sp.nameAr}</td>
-                            <td className="py-2.5 px-3 text-slate-600">
-                              <span className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded ml-1">
-                                {sp.projectCode}
-                              </span>
-                              {sp.projectNameAr}
-                            </td>
-                            <td className="py-2.5 px-3 font-mono"><bdi dir="ltr">{fmtNum(budget)}</bdi></td>
-                            <td className="py-2.5 px-3 font-mono text-amber-700 font-bold"><bdi dir="ltr">{fmtNum(sp.actualCost)}</bdi></td>
-                            <td className={`py-2.5 px-3 font-mono font-bold ${sp.isOverBudget ? "text-rose-600" : "text-emerald-600"}`}>
-                              <bdi dir="ltr">{fmtNum(sp.variance)}</bdi>
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <span
-                                className={`px-2 py-0.5 rounded-full font-bold text-[11px] ${sp.isOverBudget ? "bg-rose-100 text-rose-800" : "bg-emerald-100 text-emerald-800"
-                                  }`}
-                              >
-                                <bdi dir="ltr">{sp.utilizationPct.toFixed(1)}%</bdi>
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-3 font-mono text-emerald-700 font-bold"><bdi dir="ltr">{fmtNum(sp.revenue)}</bdi></td>
-                            <td className={`py-2.5 px-3 font-mono font-extrabold ${sp.netProfit >= 0 ? "text-slate-900" : "text-rose-600"}`}>
-                              <bdi dir="ltr">{fmtNum(sp.netProfit)}</bdi>
-                            </td>
-                            <td className={`py-2.5 px-3 font-mono font-bold text-xs ${marginPct >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
-                              <bdi dir="ltr">{marginPct.toFixed(1)}%</bdi>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
             <GlBudgetsSubPanel onToast={onToast} />
           </div>
         )}

@@ -1398,7 +1398,6 @@ export async function postPettyCashExpenseVoucher(input: {
   description: string;
   receiptRef?: string | null;
   costCenterId?: string | null;
-  projectId?: string | null;
   overrideBudget?: boolean;
   createdById?: string | null;
   tx?: Prisma.TransactionClient;
@@ -1436,7 +1435,6 @@ export async function postPettyCashExpenseVoucher(input: {
       date: postDate,
       proposedBaseAmount: round4(dMul(amt, rate, 4)),
       costCenterId: input.costCenterId || fund.costCenterId || null,
-      projectId: input.projectId || null,
       overrideBudget: input.overrideBudget,
       actorUserId: actorId,
     });
@@ -1456,7 +1454,6 @@ export async function postPettyCashExpenseVoucher(input: {
       narrationEn: `Petty Cash Expense (${voucherNumber})`,
       sourceType: "PETTY_CASH",
       sourceId: fund.id,
-      projectId: input.projectId || null,
       costCenterId: input.costCenterId || fund.costCenterId || null,
       createdById: actorId,
       skipApprovalCheck: true,
@@ -1468,7 +1465,6 @@ export async function postPettyCashExpenseVoucher(input: {
           exchangeRate: rate,
           memo: desc,
           costCenterId: input.costCenterId || fund.costCenterId || null,
-          projectId: input.projectId || null,
         },
         {
           accountId: fund.accountId,
@@ -1492,7 +1488,6 @@ export async function postPettyCashExpenseVoucher(input: {
         amount: amt,
         expenseAccountId: expAccount.id,
         costCenterId: input.costCenterId || fund.costCenterId || null,
-        projectId: input.projectId || null,
         description: desc,
         receiptRef: input.receiptRef?.trim() || null,
         status: "POSTED",

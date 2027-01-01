@@ -21,9 +21,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const fiscalYearCode = searchParams.get("fiscalYearCode")?.trim() || undefined;
     const costCenterId = searchParams.get("costCenterId")?.trim() || undefined;
-    const projectId = searchParams.get("projectId")?.trim() || undefined;
 
-    const report = await getBudgetVsActualReport({ fiscalYearCode, costCenterId, projectId });
+    const report = await getBudgetVsActualReport({ fiscalYearCode, costCenterId });
     return NextResponse.json(report);
   } catch (err) {
     return jsonError(err instanceof Error ? err.message : "FAILED_TO_LOAD_BUDGETS", 400);
@@ -52,7 +51,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const lines: BudgetLineInput[] = rawLines.map((l) => ({
         accountId: String(l.accountId || "").trim(),
         costCenterId: l.costCenterId ? String(l.costCenterId).trim() : null,
-        projectId: l.projectId ? String(l.projectId).trim() : null,
         month: Number(l.month),
         budgetedAmount: Number(l.budgetedAmount) || 0,
         notes: l.notes ? String(l.notes) : null,

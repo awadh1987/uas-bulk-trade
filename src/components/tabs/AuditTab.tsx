@@ -2,7 +2,7 @@
 
 import React, { useId, useEffect, useMemo, useState } from "react";
 import { useConfirmAction } from "@/components/ui/useConfirmAction";
-import type { UasAuditLog, UasProject } from "@/types/uas";
+import type { UasAuditLog } from "@/types/uas";
 import { EmptyState } from "@/components/EmptyState";
 import { type TradingSectorMode } from "@/lib/sectorTerminology";
 import { formatIsoToDmy } from "@/lib/uiFormatters";
@@ -67,7 +67,7 @@ function formatAuditValue(val: unknown): string {
 }
 
 interface AuditTabProps {
-  projects: UasProject[];
+  projects: Array<{ id: string; code?: string; name: string; harvests: string[] }>;
   lockedPeriods: Record<string, boolean>;
   auditLogs: UasAuditLog[];
   sector?: TradingSectorMode;

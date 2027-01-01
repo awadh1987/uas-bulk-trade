@@ -156,22 +156,17 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             narrationAr: `سند قبض دفعة ${voucherNo} من ${sale.customerName}`,
             narrationEn: `Customer Receipt ${voucherNo} - ${sale.customerName}`,
             sourceType: "CUSTOMER_RECEIPT",
-            projectId: sale.projectId,
             costCenterId: body.costCenterId ? String(body.costCenterId).trim() : sale.customer.costCenterId ?? null,
             createdById: actor.userId ?? undefined,
             lines: [
               {
                 accountId: treasury.accountId,
                 debit: amount,
-                projectId: sale.projectId,
-                harvestCycleId: sale.harvestCycleId,
                 memo: `تحصيل إلى ${treasury.nameAr}`,
               },
               {
                 accountId: sale.customer.accountId,
                 credit: amount,
-                projectId: sale.projectId,
-                harvestCycleId: sale.harvestCycleId,
                 memo: `تخفيض مديونية ${sale.customerName}`,
               },
             ],
@@ -204,13 +199,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             : await ensureWorkerWithAccountTx(tx, { name: workerEntry.workerName });
 
           if (workerRec.accountId) {
-            const wProject = await tx.project.findUnique({
-              where: { id: workerEntry.projectId },
-              select: { costCenterId: true },
-            });
             const costCenterId = body.costCenterId
               ? String(body.costCenterId).trim()
-              : wProject?.costCenterId ?? null;
+              : null;
             const je = await postJournalEntry({
               tx,
               costCenterId,
@@ -219,21 +210,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               narrationAr: `سند صرف دفعة أجر ${voucherNo} للعامل ${workerEntry.workerName}`,
               narrationEn: `Worker Payout ${voucherNo} - ${workerEntry.workerName}`,
               sourceType: "WORKER_PAYOUT",
-              projectId: workerEntry.projectId,
               createdById: actor.userId ?? undefined,
               lines: [
                 {
                   accountId: workerRec.accountId,
                   debit: amount,
-                  projectId: workerEntry.projectId,
-                  harvestCycleId: workerEntry.harvestCycleId,
                   memo: `صرف مستحقات العامل ${workerEntry.workerName}`,
                 },
                 {
                   accountId: treasury.accountId,
                   credit: amount,
-                  projectId: workerEntry.projectId,
-                  harvestCycleId: workerEntry.harvestCycleId,
                   memo: `صرف من ${treasury.nameAr}`,
                 },
               ],

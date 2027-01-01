@@ -18,21 +18,6 @@ import type { UasBootstrapState } from "../src/types/uas";
 
 function createTestWorkspaceState(): UasBootstrapState {
   const base: UasBootstrapState = structuredClone(INITIAL_FALLBACK_STATE);
-  base.projects = [
-    {
-      id: "prj-1",
-      code: "PRJ-001",
-      name: "مزرعة الجوف",
-      type: "MAIN",
-      parentProjectId: "",
-      status: "نشط",
-      estimatedValue: 100000,
-      plannedHarvests: 2,
-      harvests: ["القطفة الأولى", "القطفة الثانية"],
-      budgetTotal: 100000,
-      notes: "",
-    },
-  ];
   base.treasuryAccounts = [
     {
       id: "t1",
@@ -64,7 +49,6 @@ function createTestWorkspaceState(): UasBootstrapState {
   base.inventoryBatches = [
     {
       id: "lot-1",
-      projectId: "prj-1",
       harvest: "القطفة الأولى",
       grade: "رقم 1",
       harvestedBundles: 100,
@@ -76,7 +60,6 @@ function createTestWorkspaceState(): UasBootstrapState {
     {
       id: "sal-1",
       voucherNo: "RV-101",
-      projectId: "prj-1",
       harvest: "القطفة الأولى",
       batch: "ب-1",
       grade: "رقم 1",
@@ -94,7 +77,6 @@ function createTestWorkspaceState(): UasBootstrapState {
   base.expenses = [
     {
       id: "exp-1",
-      projectId: "prj-1",
       harvest: "القطفة الأولى",
       category: "وقود/محروقات",
       subType: "ديزل",
@@ -108,7 +90,6 @@ function createTestWorkspaceState(): UasBootstrapState {
   base.workers = [
     {
       id: "wrk-1",
-      projectId: "prj-1",
       harvest: "القطفة الأولى",
       name: "أحمد علي",
       dailyWage: 5000,
@@ -199,7 +180,6 @@ test("Phase 2: Cross-section pre-flight checks detect locked periods, stock defi
   const lockedSale = await executeUasAgentTool(
     "draft_sale_transaction",
     {
-      projectId: "prj-1",
       harvest: "القطفة الثانية",
       customer: "شركة الأمل",
       bundles: 10,
@@ -217,7 +197,6 @@ test("Phase 2: Cross-section pre-flight checks detect locked periods, stock defi
   const expDraft = await executeUasAgentTool(
     "draft_operating_expense",
     {
-      projectId: "prj-1",
       harvest: "القطفة الأولى",
       category: "وقود/محروقات",
       qty: 1,

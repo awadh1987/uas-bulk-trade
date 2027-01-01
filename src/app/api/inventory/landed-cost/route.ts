@@ -51,7 +51,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           ? (String(body.fundingSource).toUpperCase() as "CLEARING" | "VENDOR_AP" | "TREASURY")
           : "CLEARING",
         vendorId: body.vendorId ? String(body.vendorId) : null,
-        projectId: body.projectId ? String(body.projectId) : null,
         treasuryId: body.treasuryId ? String(body.treasuryId) : null,
         freightBase: Number(body.freightBase) || 0,
         customsBase: Number(body.customsBase) || 0,

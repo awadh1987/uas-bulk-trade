@@ -317,8 +317,6 @@ export async function writeOffBadDebtInvoice(input: {
       currency: invCur,
       exchangeRate: invBookedRate,
       memo: `إقفال رصيد عميل لشطب دين معدوم ${inv.invoiceNumber}`,
-      projectId: inv.projectId,
-      subProjectId: inv.subProjectId,
       costCenterId: inv.costCenterId,
     });
 
@@ -336,8 +334,6 @@ export async function writeOffBadDebtInvoice(input: {
       narrationEn: `Bad Debt Write-Off for ${inv.invoiceNumber}: ${input.reason}`,
       sourceType: "AR_BAD_DEBT_WRITEOFF",
       sourceId: woNumber,
-      projectId: inv.projectId,
-      subProjectId: inv.subProjectId,
       costCenterId: inv.costCenterId,
       createdById: input.createdById || undefined,
       skipApprovalCheck: true,
@@ -418,7 +414,6 @@ export async function recoverWrittenOffBadDebt(input: {
       narrationEn: `Bad Debt Recovery (${inv.invoiceNumber})`,
       sourceType: "AR_BAD_DEBT_RECOVERY",
       sourceId: recNumber,
-      projectId: inv.projectId,
       costCenterId: inv.costCenterId,
       createdById: input.createdById || undefined,
       skipApprovalCheck: true,
@@ -465,7 +460,6 @@ export async function allocateLandedCost(input: {
   allocationMethod?: "VALUE" | "QUANTITY" | "WEIGHT" | "VOLUME";
   fundingSource?: "CLEARING" | "VENDOR_AP" | "TREASURY";
   vendorId?: string | null;
-  projectId?: string | null;
   treasuryId?: string | null;
   freightBase?: number;
   customsBase?: number;
@@ -637,12 +631,8 @@ export async function allocateLandedCost(input: {
       creditAccountId = tr.accountId;
     } else if (fundingSource === "VENDOR_AP") {
       if (!input.vendorId) throw new Error("VENDOR_ID_REQUIRED_FOR_LANDED_COST_AP");
-      const projId =
-        input.projectId || (await tx.project.findFirst({ orderBy: { createdAt: "asc" } }))?.id;
-      if (!projId) throw new Error("PROJECT_REQUIRED_FOR_LANDED_COST_BILL");
       const billRes = await postVendorBill({
         vendorId: input.vendorId,
-        projectId: projId,
         totalAmount: totalCost,
         currency: "YER",
         date: allocDate,

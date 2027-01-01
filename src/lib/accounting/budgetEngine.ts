@@ -22,7 +22,6 @@ function round4(n: number): number {
 export interface BudgetLineInput {
   accountId: string;
   costCenterId?: string | null;
-  projectId?: string | null;
   month: number; // 1..12
   budgetedAmount: number;
   notes?: string | null;
@@ -111,7 +110,6 @@ export async function upsertBudget(input: {
           budgetId,
           accountId: l.accountId,
           costCenterId: l.costCenterId || null,
-          projectId: l.projectId || null,
           month,
           periodCode,
           budgetedAmount: Math.max(0, round4(toNum(l.budgetedAmount))),
@@ -174,7 +172,6 @@ export async function reviseBudget(input: {
           budgetId: existing.id,
           accountId: l.accountId,
           costCenterId: l.costCenterId || null,
-          projectId: l.projectId || null,
           month,
           periodCode,
           budgetedAmount: Math.max(0, round4(toNum(l.budgetedAmount))),
@@ -206,7 +203,6 @@ export async function checkBudgetAvailabilityTx(
     date: Date;
     proposedBaseAmount: number;
     costCenterId?: string | null;
-    projectId?: string | null;
     overrideBudget?: boolean;
     actorUserId?: string | null;
   }
@@ -238,7 +234,6 @@ export async function checkBudgetAvailabilityTx(
       periodCode,
       budget: { status: { in: ["APPROVED", "REVISED"] } },
       ...(input.costCenterId ? { OR: [{ costCenterId: input.costCenterId }, { costCenterId: null }] } : {}),
-      ...(input.projectId ? { OR: [{ projectId: input.projectId }, { projectId: null }] } : {}),
     },
     include: { budget: { select: { controlPolicy: true, budgetCode: true } } },
   });
@@ -272,7 +267,6 @@ export async function checkBudgetAvailabilityTx(
     where: {
       accountId: input.accountId,
       ...(input.costCenterId ? { costCenterId: input.costCenterId } : {}),
-      ...(input.projectId ? { projectId: input.projectId } : {}),
       journalEntry: {
         status: "POSTED",
         documentStatus: "POSTED",
@@ -336,7 +330,6 @@ export async function checkBudgetAvailabilityTx(
 export async function getBudgetVsActualReport(filter?: {
   fiscalYearCode?: string;
   costCenterId?: string;
-  projectId?: string;
 }) {
   const headers = await prisma.budgetHeader.findMany({
     where: {
@@ -346,7 +339,6 @@ export async function getBudgetVsActualReport(filter?: {
       lines: {
         where: {
           ...(filter?.costCenterId ? { costCenterId: filter.costCenterId } : {}),
-          ...(filter?.projectId ? { projectId: filter.projectId } : {}),
         },
         orderBy: [{ periodCode: "asc" }],
       },
@@ -400,7 +392,6 @@ export async function getBudgetVsActualReport(filter?: {
         .filter((jl) => {
           if (jl.accountId !== bl.accountId) return false;
           if (bl.costCenterId && jl.costCenterId !== bl.costCenterId) return false;
-          if (bl.projectId && jl.projectId !== bl.projectId) return false;
           const pc = jl.journalEntry.date.toISOString().slice(0, 7);
           return pc === bl.periodCode;
         })
@@ -427,7 +418,6 @@ export async function getBudgetVsActualReport(filter?: {
       costCenterId: bl.costCenterId,
       costCenterCode: cc?.code || null,
       costCenterNameAr: cc?.nameAr || null,
-      projectId: bl.projectId,
       budgetedAmount: budgeted,
       actualAmount: actual,
       variance,

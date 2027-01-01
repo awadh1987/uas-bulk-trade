@@ -1,7 +1,5 @@
 import * as XLSX from "xlsx";
 import { safeReadWorkbook, sanitizeSpreadsheetRow } from "@/lib/security/safeXlsx";
-import { computeNetOperatingProfit } from "@/lib/formulas";
-import { reconcileHarvestInventory } from "@/lib/harvestReconciliation";
 import { type TradingSectorMode } from "@/lib/sectorTerminology";
 import { exportOrShareBinaryFile } from "@/lib/nativeBridge";
 import {
@@ -138,77 +136,9 @@ export function buildFullWorkbook(
 ): { wb: XLSX.WorkBook; sig: ResolvedExportSignature; filename: string } {
   void options?.sector;
   const cycleColHeader = "الدفعة / الفترة";
-  const countColHeader = "عدد الدورات";
   const inboundColHeader = "الوارد";
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views: [{ RTL: true }] };
-
-  const projectNameById = (pid: string) =>
-    state.projects.find((p) => p.id === pid)?.name || "";
-
-  const subProjectNameById = (pid: string, spId?: string | null) => {
-    if (!spId) return "";
-    const p = state.projects.find((proj) => proj.id === pid);
-    const sp = p?.subProjects?.find((s) => s.id === spId);
-    return sp ? (sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr) : "";
-  };
-
-  // Sheet 1: Projects Summary
-  const projRows = state.projects.map((p) => {
-    const sTotal = state.sales
-      .filter((s) => s.projectId === p.id)
-      .reduce((a, b) => a + Number(b.total), 0);
-    const eTotal = state.expenses
-      .filter((e) => e.projectId === p.id)
-      .reduce((a, b) => a + Number(b.total), 0);
-    const wTotal = state.workers
-      .filter((w) => w.projectId === p.id)
-      .reduce((a, b) => a + Number(b.total), 0);
-
-    return {
-      "اسم المشروع": p.name,
-      "النوع": p.type,
-      "قيمة المشروع": Number(p.estimatedValue),
-      [countColHeader]: (p.harvests || []).length,
-      "إجمالي المبيعات": sTotal,
-      "المصروفات التشغيلية": eTotal,
-      "أجور العمال": wTotal,
-      "صافي الربح والخسارة": computeNetOperatingProfit(sTotal, eTotal, wTotal),
-      "ملاحظات": p.notes,
-    };
-  });
-  XLSX.utils.book_append_sheet(
-    wb,
-    createRtlSheet(projRows, [
-      "قيمة المشروع",
-      "إجمالي المبيعات",
-      "المصروفات التشغيلية",
-      "أجور العمال",
-      "صافي الربح والخسارة",
-    ]),
-    "Projects Summary"
-  );
-
-  // Sheet 1.5: Sub-Projects (Cost Centers)
-  const subProjRows = state.projects.flatMap((p) =>
-    (p.subProjects || []).map((sp) => ({
-      "كود القطاع": sp.code,
-      "اسم القطاع الفرعي": sp.nameAr,
-      "Sector Name": sp.nameEn || "",
-      "المشروع الرئيسي": p.name,
-      "الحالة": sp.status || "ACTIVE",
-      "الموازنة التقديرية (YER)": Number(sp.budget) || 0,
-      "المقاول / المورد": sp.vendorName || "—",
-      "ملاحظات": sp.notes || "",
-    }))
-  );
-  if (subProjRows.length > 0) {
-    XLSX.utils.book_append_sheet(
-      wb,
-      createRtlSheet(subProjRows, ["الموازنة التقديرية (YER)"]),
-      "Sub-Projects"
-    );
-  }
 
   // Sheet 2: Customer Sales
   const filteredSales =
@@ -219,14 +149,9 @@ export function buildFullWorkbook(
   const saleRows = filteredSales.map((s) => {
     const ext = s as unknown as Record<string, unknown>;
     return {
-      "المشروع": projectNameById(s.projectId),
-      "القطاع الفرعي": subProjectNameById(s.projectId, s.subProjectId) || "—",
       "مركز التكلفة / Cost Center":
         ext.costCenterCode ||
-        ext.costCenterId ||
-        (s.subProjectId
-          ? state.projects.flatMap((p) => p.subProjects || []).find((sp) => sp.id === s.subProjectId)?.code || s.subProjectId
-          : "—"),
+        ext.costCenterId || "—",
       "العملة / Currency": ext.currencyCode || ext.currency || "YER",
       "سعر الصرف / FX Rate": Number(ext.exchangeRate || 1),
       [cycleColHeader]: s.harvest,
@@ -271,8 +196,6 @@ export function buildFullWorkbook(
 
   const wrkRows = filteredWorkers.map((w) => ({
     "الاسم": w.name,
-    "المشروع": projectNameById(w.projectId),
-    "القطاع الفرعي": subProjectNameById(w.projectId, w.subProjectId) || "—",
     [cycleColHeader]: w.harvest,
     "الأجر اليومي": Number(w.dailyWage),
     "عدد الأيام": Number(w.days),
@@ -291,14 +214,9 @@ export function buildFullWorkbook(
   const expRows = state.expenses.map((e) => {
     const ext = e as unknown as Record<string, unknown>;
     return {
-      "المشروع": projectNameById(e.projectId),
-      "القطاع الفرعي": subProjectNameById(e.projectId, e.subProjectId) || "—",
       "مركز التكلفة / Cost Center":
         ext.costCenterCode ||
-        ext.costCenterId ||
-        (e.subProjectId
-          ? state.projects.flatMap((p) => p.subProjects || []).find((sp) => sp.id === e.subProjectId)?.code || e.subProjectId
-          : "—"),
+        ext.costCenterId || "—",
       "العملة / Currency": ext.currencyCode || ext.currency || "YER",
       "سعر الصرف / FX Rate": Number(ext.exchangeRate || 1),
       [cycleColHeader]: e.harvest,
@@ -343,9 +261,8 @@ export function buildFullWorkbook(
   );
 
   // Sheet 6: Inventory Reconciliation
-  const invReport = reconcileHarvestInventory(state.inventoryBatches, state.sales);
+  const invReport = { rows: [] as Array<{ batch: { harvest: string; grade: string; notes: string }; harvestedBundles: number; shrinkageBundles: number; soldBundles: number; remainingBundles: number; status: string }> };
   const invRows = invReport.rows.map((r) => ({
-    "المشروع": projectNameById(r.batch.projectId),
     [cycleColHeader]: r.batch.harvest,
     "الدرجة": r.batch.grade,
     [inboundColHeader]: r.harvestedBundles,
@@ -453,26 +370,6 @@ export interface FinancialExportPayload {
     totalOtherExpenses?: number;
     totalExpenses?: number;
     netProfit: number;
-    projectBreakdown: Array<{
-      code: string;
-      nameAr: string;
-      budgetTotal: number;
-      revenue: number;
-      actualCost: number;
-      netProfit: number;
-      variance: number;
-    }>;
-    subProjectBreakdown?: Array<{
-      code: string;
-      nameAr: string;
-      projectNameAr?: string;
-      budget: number;
-      revenue: number;
-      actualCost: number;
-      netProfit: number;
-      variance: number;
-      utilizationPct?: number;
-    }>;
   };
   balanceSheet: {
     assetLines: Array<{ code: string; nameAr: string; balance: number }>;
@@ -625,67 +522,6 @@ export function buildFinancialStatementsWorkbook(
       plSheet[cellRef].z = "#,##0.##";
     }
   }
-
-  if (pl.projectBreakdown && pl.projectBreakdown.length > 0) {
-    const projHeaderStart = plStatementAoa.length + 1; // leaves 1 blank row
-    const projAoa: unknown[][] = [
-      [
-        "الرمز",
-        "المشروع",
-        `الموازنة التقديرية (${curCode})`,
-        `الإيرادات (${curCode})`,
-        `التكاليف الفعلية (${curCode})`,
-        `صافي الربح (${curCode})`,
-        `انحراف الموازنة (${curCode})`,
-      ],
-      ...pl.projectBreakdown.map((p) => [
-        p.code,
-        p.nameAr,
-        conv(p.budgetTotal),
-        conv(p.revenue),
-        conv(p.actualCost),
-        conv(p.netProfit),
-        conv(p.variance),
-      ]),
-    ];
-    const firstProjExcelRow = projHeaderStart + 2;
-    const lastProjExcelRow = projHeaderStart + 1 + pl.projectBreakdown.length;
-    projAoa.push([
-      "الإجمالي",
-      "إجمالي المشاريع",
-      {
-        t: "n",
-        f: `SUM(C${firstProjExcelRow}:C${lastProjExcelRow})`,
-        v: Math.round(pl.projectBreakdown.reduce((s, p) => s + conv(p.budgetTotal), 0) * 100) / 100,
-        z: "#,##0.##",
-      },
-      {
-        t: "n",
-        f: `SUM(D${firstProjExcelRow}:D${lastProjExcelRow})`,
-        v: Math.round(pl.projectBreakdown.reduce((s, p) => s + conv(p.revenue), 0) * 100) / 100,
-        z: "#,##0.##",
-      },
-      {
-        t: "n",
-        f: `SUM(E${firstProjExcelRow}:E${lastProjExcelRow})`,
-        v: Math.round(pl.projectBreakdown.reduce((s, p) => s + conv(p.actualCost), 0) * 100) / 100,
-        z: "#,##0.##",
-      },
-      {
-        t: "n",
-        f: `SUM(F${firstProjExcelRow}:F${lastProjExcelRow})`,
-        v: Math.round(pl.projectBreakdown.reduce((s, p) => s + conv(p.netProfit), 0) * 100) / 100,
-        z: "#,##0.##",
-      },
-      {
-        t: "n",
-        f: `SUM(G${firstProjExcelRow}:G${lastProjExcelRow})`,
-        v: Math.round(pl.projectBreakdown.reduce((s, p) => s + conv(p.variance), 0) * 100) / 100,
-        z: "#,##0.##",
-      },
-    ]);
-    XLSX.utils.sheet_add_aoa(plSheet, projAoa, { origin: { r: projHeaderStart, c: 0 } });
-  }
   XLSX.utils.book_append_sheet(wb, plSheet, "Profit & Loss");
 
   // 3. Balance Sheet
@@ -746,38 +582,6 @@ export function buildFinancialStatementsWorkbook(
   const bsSheet = createRtlSheet(bsRows, [bsBalCol]);
   bsSheet["!views"] = [{ rightToLeft: true, state: "frozen", ySplit: 1 }];
   XLSX.utils.book_append_sheet(wb, bsSheet, "Balance Sheet");
-
-  // 4. Sub-Projects Cost Centers Breakdown
-  if (data.incomeStatement.subProjectBreakdown && data.incomeStatement.subProjectBreakdown.length > 0) {
-    const spRows = data.incomeStatement.subProjectBreakdown.map((sp) => {
-      const budget = conv(Number(sp.budget) || 0);
-      const actual = conv(Number(sp.actualCost) || 0);
-      const rev = conv(Number(sp.revenue) || 0);
-      const profit = conv(Number(sp.netProfit) || 0);
-      const margin = rev > 0 ? (profit / rev) * 100 : 0;
-      return {
-        "كود القطاع": sp.code,
-        "اسم القطاع الفرعي": sp.nameAr,
-        "المشروع الرئيسي": sp.projectNameAr || "—",
-        [`الموازنة التقديرية (${curCode})`]: budget,
-        [`الإيرادات (${curCode})`]: rev,
-        [`التكاليف الفعلية (${curCode})`]: actual,
-        [`صافي الربح (${curCode})`]: profit,
-        "المتبقي من الموازنة": conv(Number(sp.variance)),
-        "نسبة الاستهلاك": `${(Number(sp.utilizationPct) || 0).toFixed(1)}%`,
-        "هامش الربح %": `${margin.toFixed(1)}%`,
-      };
-    });
-    const spSheet = createRtlSheet(spRows, [
-      `الموازنة التقديرية (${curCode})`,
-      `الإيرادات (${curCode})`,
-      `التكاليف الفعلية (${curCode})`,
-      `صافي الربح (${curCode})`,
-      "المتبقي من الموازنة",
-    ]);
-    spSheet["!views"] = [{ rightToLeft: true, state: "frozen", ySplit: 1 }];
-    XLSX.utils.book_append_sheet(wb, spSheet, "Sub-Projects Variance");
-  }
 
   const fsSig = resolveExportSignature({
     actor: data.exportedBy ?? getActiveClientExportActor(),

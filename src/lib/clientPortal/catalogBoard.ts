@@ -222,7 +222,6 @@ export async function listPublishedClientCatalogBoard(): Promise<{
       id: true,
       inventoryItemId: true,
       harvestBatchId: true,
-      projectId: true,
       harvestName: true,
       sku: true,
       titleAr: true,

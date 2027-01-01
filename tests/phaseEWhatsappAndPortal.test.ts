@@ -233,9 +233,8 @@ describe("Enterprise Expansion Phase E: External WhatsApp Gateway, Pricing Tiers
       const arParent = await prisma.account.create({
         data: { code: "112101-TEST", nameAr: "ذمم عميل اختباري", nameEn: "AR Test", type: "ASSET", level: 4 },
       });
-      const proj = await prisma.project.create({
-        data: { code: "COM-MAIN", name: "الفرع الرئيسي", nameAr: "الفرع الرئيسي", nameEn: "Main Branch" },
-      });
+      const _proj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
+      void _proj;
       const wh = await prisma.warehouse.create({
         data: { code: "WH-MAIN", nameAr: "المستودع الرئيسي", nameEn: "Main WH" },
       });
@@ -259,7 +258,6 @@ describe("Enterprise Expansion Phase E: External WhatsApp Gateway, Pricing Tiers
           tenantSlug: slugA,
           invoiceNumber: "INV-OVERDUE-01",
           customerId: cust.id,
-          projectId: proj.id,
           date: new Date(Date.now() - 40 * 86400_000),
           dueDate: new Date(Date.now() - 15 * 86400_000),
           totalAmount: 3500,

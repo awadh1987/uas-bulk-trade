@@ -275,9 +275,9 @@ export async function applyReceiptAllocationsAndBuildLinesTx(
     voucherNumber: string;
     notes: string | null;
     allocations: InvoiceAllocationEntry[];
-    defaultProjectId: string | null;
-    defaultSubProjectId: string | null;
-    defaultHarvestCycleId: string | null;
+    defaultProjectId?: string | null;
+    defaultSubProjectId?: string | null;
+    defaultHarvestCycleId?: string | null;
     unappliedAccountCode?: string | null;
   }
 ): Promise<{
@@ -359,9 +359,6 @@ export async function applyReceiptAllocationsAndBuildLinesTx(
           currency: iCurr,
           exchangeRate: bookedInvRate,
           memo: `${params.notes || `تحصيل من العميل ${params.customerNameAr}`} (${inv.invoiceNumber})`,
-          projectId: inv.projectId ?? params.defaultProjectId,
-          subProjectId: inv.subProjectId ?? params.defaultSubProjectId,
-          harvestCycleId: inv.harvestCycleId ?? params.defaultHarvestCycleId,
         });
       } else {
         arLines.push({
@@ -371,9 +368,6 @@ export async function applyReceiptAllocationsAndBuildLinesTx(
           currency: iCurr,
           exchangeRate: effRate,
           memo: `${params.notes || `تحصيل من العميل ${params.customerNameAr}`} (${inv.invoiceNumber})`,
-          projectId: inv.projectId ?? params.defaultProjectId,
-          subProjectId: inv.subProjectId ?? params.defaultSubProjectId,
-          harvestCycleId: inv.harvestCycleId ?? params.defaultHarvestCycleId,
         });
       }
     } else {
@@ -384,9 +378,6 @@ export async function applyReceiptAllocationsAndBuildLinesTx(
         currency: "YER",
         exchangeRate: 1,
         memo: `${params.notes || `تحصيل من العميل ${params.customerNameAr}`} (${inv.invoiceNumber})`,
-        projectId: inv.projectId ?? params.defaultProjectId,
-        subProjectId: inv.subProjectId ?? params.defaultSubProjectId,
-        harvestCycleId: inv.harvestCycleId ?? params.defaultHarvestCycleId,
       });
     }
 
@@ -413,9 +404,6 @@ export async function applyReceiptAllocationsAndBuildLinesTx(
       currency: params.currency,
       exchangeRate: params.rate,
       memo: params.notes || `تحصيل معدل من العميل ${params.customerNameAr}`,
-      projectId: params.defaultProjectId,
-      subProjectId: params.defaultSubProjectId,
-      harvestCycleId: params.defaultHarvestCycleId,
     });
   }
 
@@ -434,9 +422,6 @@ export async function applyReceiptAllocationsAndBuildLinesTx(
       currency: "YER",
       exchangeRate: 1,
       memo: `أرباح فروق عملة محققة لسند القبض ${params.voucherNumber}`,
-      projectId: params.defaultProjectId,
-      subProjectId: params.defaultSubProjectId,
-      harvestCycleId: params.defaultHarvestCycleId,
     };
   } else if (netFxDelta < -0.005) {
     const fxLossAcc = await ensureControlAccountTx(tx, controlAccounts.realizedFxLossAccount || "532101", {
@@ -451,9 +436,6 @@ export async function applyReceiptAllocationsAndBuildLinesTx(
       currency: "YER",
       exchangeRate: 1,
       memo: `خسائر فروق عملة محققة لسند القبض ${params.voucherNumber}`,
-      projectId: params.defaultProjectId,
-      subProjectId: params.defaultSubProjectId,
-      harvestCycleId: params.defaultHarvestCycleId,
     };
   }
 
@@ -477,8 +459,8 @@ export async function applyPaymentAllocationsAndBuildLinesTx(
     voucherNumber: string;
     notes: string | null;
     allocations: BillAllocationEntry[];
-    defaultProjectId: string | null;
-    defaultSubProjectId: string | null;
+    defaultProjectId?: string | null;
+    defaultSubProjectId?: string | null;
     unappliedAccountCode?: string | null;
   }
 ): Promise<{
@@ -560,8 +542,6 @@ export async function applyPaymentAllocationsAndBuildLinesTx(
           currency: bCurr,
           exchangeRate: bookedBillRate,
           memo: `${params.notes || `سداد للمورد ${params.vendorNameAr}`} (${bill.billNumber})`,
-          projectId: bill.projectId ?? params.defaultProjectId,
-          subProjectId: bill.subProjectId ?? params.defaultSubProjectId,
         });
       } else {
         apLines.push({
@@ -571,8 +551,6 @@ export async function applyPaymentAllocationsAndBuildLinesTx(
           currency: bCurr,
           exchangeRate: effRate,
           memo: `${params.notes || `سداد للمورد ${params.vendorNameAr}`} (${bill.billNumber})`,
-          projectId: bill.projectId ?? params.defaultProjectId,
-          subProjectId: bill.subProjectId ?? params.defaultSubProjectId,
         });
       }
     } else {
@@ -583,8 +561,6 @@ export async function applyPaymentAllocationsAndBuildLinesTx(
         currency: "YER",
         exchangeRate: 1,
         memo: `${params.notes || `سداد للمورد ${params.vendorNameAr}`} (${bill.billNumber})`,
-        projectId: bill.projectId ?? params.defaultProjectId,
-        subProjectId: bill.subProjectId ?? params.defaultSubProjectId,
       });
     }
 
@@ -611,8 +587,6 @@ export async function applyPaymentAllocationsAndBuildLinesTx(
       currency: params.currency,
       exchangeRate: params.rate,
       memo: params.notes || `سداد معدل للمورد ${params.vendorNameAr}`,
-      projectId: params.defaultProjectId,
-      subProjectId: params.defaultSubProjectId,
     });
   }
 
@@ -631,8 +605,6 @@ export async function applyPaymentAllocationsAndBuildLinesTx(
       currency: "YER",
       exchangeRate: 1,
       memo: `أرباح فروق عملة محققة لسند الصرف ${params.voucherNumber}`,
-      projectId: params.defaultProjectId,
-      subProjectId: params.defaultSubProjectId,
     };
   } else if (netFxDelta < -0.005) {
     const fxLossAcc = await ensureControlAccountTx(tx, controlAccounts.realizedFxLossAccount || "532101", {
@@ -647,8 +619,6 @@ export async function applyPaymentAllocationsAndBuildLinesTx(
       currency: "YER",
       exchangeRate: 1,
       memo: `خسائر فروق عملة محققة لسند الصرف ${params.voucherNumber}`,
-      projectId: params.defaultProjectId,
-      subProjectId: params.defaultSubProjectId,
     };
   }
 

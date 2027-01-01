@@ -1,8 +1,9 @@
+type UasProject = { id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; parentProjectId?: string; estimatedValue?: number; plannedHarvests?: number; notes?: string; harvests: string[]; subProjects?: Array<{ id: string; code?: string; nameAr: string }> };
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { buildCustomerStatementPrintSpec } from "../src/components/tabs/CustomersTab";
 import { buildUasPrintHtml, isolateBdi } from "../src/lib/print/uasDocumentPrinter";
-import type { UasProject, UasSaleTransaction } from "../src/types/uas";
+import type { UasSaleTransaction } from "../src/types/uas";
 
 describe("Phase 3 — Client PDF Sale Details Toggle & Mobile/RTL Polish", () => {
   const sampleProjects: UasProject[] = [
@@ -27,7 +28,6 @@ describe("Phase 3 — Client PDF Sale Details Toggle & Mobile/RTL Polish", () =>
       voucherNo: "V-1001",
       customer: "شركة الأمل للتجارة",
       phone: "777123456",
-      projectId: "PRJ-01",
       harvest: "قطفة أولى",
       batch: "دفعة-1",
       grade: "درجة أولى ممتاز",
@@ -44,7 +44,6 @@ describe("Phase 3 — Client PDF Sale Details Toggle & Mobile/RTL Polish", () =>
       voucherNo: "V-1002",
       customer: "شركة الأمل للتجارة",
       phone: "777123456",
-      projectId: "PRJ-01",
       harvest: "قطفة ثانية",
       batch: "دفعة-2",
       grade: "درجة ثانية",

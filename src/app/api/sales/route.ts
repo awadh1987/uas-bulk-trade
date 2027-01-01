@@ -14,7 +14,6 @@ import {
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import {
   appendAuditLogTx,
-  findHarvestCycle,
   getBootstrapState,
 } from "@/lib/serverBootstrap";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
@@ -25,7 +24,6 @@ import {
   periodLockedError,
 } from "@/lib/apiHelpers";
 import { withIdempotency } from "@/lib/idempotencyGuard";
-import { validateHarvestStockForSaleTx } from "@/lib/harvestStockGuard";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import {
   auditDirectSaleOverridesTx,
@@ -51,9 +49,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       if (!auth.ok) return auth.response;
       const actor = auth.actor;
 
-    const rawProjectId = String(body.projectId || "").trim();
-    const projectId = rawProjectId || null;
-    const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
     const harvestName = String(body.harvest || "").trim() || "مبيعات تجارية مباشرة";
     const productGrade = String(body.grade || "صنف تجاري").trim();
     const explicitCustomerId = body.customerId ? String(body.customerId).trim() : null;
@@ -202,7 +197,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         ? String(body.salesOfficerTitle).trim()
         : actor.userDisplay || "مسؤول المبيعات";
 
-      const cycle = projectId ? await findHarvestCycle(tx, projectId, harvestName) : null;
       const costCenterId = body.costCenterId ? String(body.costCenterId).trim() : null;
       const customerResolution = await resolveDirectSaleCustomerPolicyTx(tx, {
         tenantSlug: activeTenantSlug,
@@ -312,9 +306,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         const invRes = await postSalesInvoice({
           tx,
           customerId: resolvedCustomer.id,
-          projectId,
-          subProjectId,
-          harvestCycleId: cycle?.id ?? null,
           fulfillmentMode,
           items: parsedItems,
           amount: totalAmount,
@@ -365,8 +356,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             tx,
             customerId: resolvedCustomer.id,
             invoiceId: invRes.invoice.id,
-            projectId,
-            subProjectId,
             treasuryId: treasuryAccountId,
             amount: creditPaid,
             currency,
@@ -386,18 +375,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         }
       }
 
-      const stockGuard =
-        projectId && bundlesCount > 0 && (!parsedItems || parsedItems.length === 0)
-          ? await validateHarvestStockForSaleTx(tx, {
-              projectId,
-              subProjectId,
-              harvestName,
-              productGrade,
-              requestedBundles: bundlesCount,
-              allowNegativeStock: Boolean(body.allowNegativeStock),
-              actorRole: actor.userRole,
-            })
-          : { overridden: false, hasTrackedBatches: false, availableBundles: 0, shortageBundles: 0 };
+      const stockGuard = { overridden: false, hasTrackedBatches: false, availableBundles: 0, shortageBundles: 0 };
 
       const sale = await tx.saleTransaction.create({
         data: {
@@ -407,9 +385,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           salesOfficerTitle,
           revenueAccountCode: finalRevenueCode,
           treasuryAccountId,
-          projectId,
-          subProjectId,
-          harvestCycleId: cycle?.id ?? null,
           harvestName,
           saleBatchLabel: dailyBatchLabel,
           customerId: resolvedCustomer.id,
@@ -561,13 +536,6 @@ async function handleSalePatch(req: NextRequest) {
 
     const updated = await updateSaleTransactionAtomic({
       id,
-      projectId: body.projectId ? String(body.projectId) : undefined,
-      subProjectId:
-        body.subProjectId !== undefined
-          ? body.subProjectId
-            ? String(body.subProjectId).trim()
-            : null
-          : undefined,
       harvestName: body.harvest ? String(body.harvest) : undefined,
       batch: body.batch ? String(body.batch) : undefined,
       dailyBatchLabel: body.dailyBatchLabel ? String(body.dailyBatchLabel).trim() : undefined,

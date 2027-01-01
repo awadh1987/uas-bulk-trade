@@ -515,12 +515,10 @@ describe("Wave 1 Security Lockdown, Core Ledger, Rollover, Approvals & DB Integr
           isActive: true,
         },
       });
-      const proj = await prisma.project.create({
-        data: { code: `PRJ-W1-${TAG}`, name: "مشروع", nameAr: "مشروع", nameEn: "Proj" },
-      });
+      const _proj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
+      void _proj;
       const exp = await prisma.operatingExpense.create({
         data: {
-          projectId: proj.id,
           harvestName: "عام",
           category: "مصروفات عامة",
           subType: "اختبار اعتماد",
@@ -532,7 +530,6 @@ describe("Wave 1 Security Lockdown, Core Ledger, Rollover, Approvals & DB Integr
       });
       const je = await postOperatingExpenseJournalTx(prisma as never, {
         expenseId: exp.id,
-        projectId: proj.id,
         category: "مصروفات عامة",
         subType: "اختبار اعتماد",
         totalAmount: 2500,

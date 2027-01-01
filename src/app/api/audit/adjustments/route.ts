@@ -7,7 +7,7 @@ import {
   syncTreasuryBalancesFromGlTx,
 } from "@/lib/accounting/ledgerService";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
-import { appendAuditLogTx, findHarvestCycle, getBootstrapState } from "@/lib/serverBootstrap";
+import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 import {
   authorizeApiAction,
   isCommercialPeriodLockError,
@@ -42,8 +42,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         return jsonError("يرجى إدخال بيان قيد التسوية", 400);
       }
 
-      const [parsedProjectId, harvestName] = key.includes("::") ? key.split("::") : ["", ""];
-      const projectId = (body.projectId ? String(body.projectId).trim() : parsedProjectId) || "";
+      const harvestName = key.includes("::") ? key.split("::")[1] : "";
 
       const canOverrideLock =
         Boolean(body.allowLockedAdjustment) &&
@@ -61,14 +60,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           allowPeriodLockOverride: canOverrideLock,
         });
 
-        const cycle =
-          projectId && harvestName ? await findHarvestCycle(tx, projectId, harvestName) : null;
-        const projRow = projectId
-          ? await tx.project.findUnique({ where: { id: projectId }, select: { costCenterId: true } })
-          : null;
         const costCenterId = body.costCenterId
           ? String(body.costCenterId).trim()
-          : projRow?.costCenterId ?? null;
+          : null;
+        void harvestName;
 
         let journalEntryId: string | null = null;
         if (Math.abs(amountYER) > 0) {
@@ -100,16 +95,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
                 {
                   accountCode: defaultOutflowAccount,
                   debit: absAmt,
-                  projectId: projectId || null,
-                  harvestCycleId: cycle?.id ?? null,
                   costCenterId,
                   memo: reason,
                 },
                 {
                   ...treasurySpec,
                   credit: absAmt,
-                  projectId: projectId || null,
-                  harvestCycleId: cycle?.id ?? null,
                   costCenterId,
                   memo: `تسوية مالية - ${periodLabel}`,
                 },
@@ -119,16 +110,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
                 {
                   ...treasurySpec,
                   debit: absAmt,
-                  projectId: projectId || null,
-                  harvestCycleId: cycle?.id ?? null,
                   costCenterId,
                   memo: `تسوية زيادة / استرداد - ${periodLabel}`,
                 },
                 {
                   accountCode: defaultInflowAccount,
                   credit: absAmt,
-                  projectId: projectId || null,
-                  harvestCycleId: cycle?.id ?? null,
                   costCenterId,
                   memo: reason,
                 },
@@ -143,7 +130,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             narrationEn: `Audit Adjustment (${periodLabel}): ${reason}`,
             sourceType: "ADJUSTMENT",
             entryType: "ADJUSTMENT",
-            projectId: projectId || null,
             createdById: actor.userId ?? undefined,
             allowLockedAdjustment: canOverrideLock,
             lines,
@@ -158,8 +144,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
         const entry = await tx.adjustmentEntry.create({
           data: {
-            projectId: projectId || null,
-            harvestCycleId: cycle?.id ?? null,
             periodLabel,
             reason,
             amountYER,

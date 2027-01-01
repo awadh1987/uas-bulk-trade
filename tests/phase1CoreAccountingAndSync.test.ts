@@ -537,14 +537,8 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
         data: { periodLockDate: null },
       });
 
-      const proj = await prisma.project.create({
-        data: {
-          code: `PRJ-GW-${TEST_TAG}`,
-          name: "مشروع اختبار البوابة",
-          nameAr: "مشروع اختبار البوابة",
-          nameEn: "Gateway Test Project",
-        },
-      });
+      const _proj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
+      void _proj;
       const vendor = await prisma.$transaction((tx) =>
         createVendorWithAccountTx(tx, {
           nameAr: "مورد اختبار البوابة",
@@ -569,7 +563,6 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
 
       const billRes = await postVendorBill({
         vendorId: vendor.id,
-        projectId: proj.id,
         totalAmount: 25000,
         date: "2026-05-01",
         createdById: adminUserId,
@@ -620,14 +613,8 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
         update: { rateToYER: 1620 },
       });
 
-      const proj = await prisma.project.create({
-        data: {
-          code: `PRJ-SYNC-${TEST_TAG}`,
-          name: "مشروع مزامنة الخزينة",
-          nameAr: "مشروع مزامنة الخزينة",
-          nameEn: "Treasury Sync Project",
-        },
-      });
+      const _proj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
+      void _proj;
 
       const trCash = await createTreasuryAccount({
         type: "VAULT",
@@ -642,7 +629,6 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
       // 1) POST /api/expenses -> decrements Treasury; DELETE /api/expenses/[id] -> restores Treasury & reverses JE
       const expRes = await expensesPOST(
         makeAuthedReq("/api/expenses", "POST", adminToken, {
-          projectId: proj.id,
           harvest: "القطفة الأولى",
           category: "OTHER",
           subType: "وقود مولد",
@@ -654,7 +640,7 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
       );
       assert.equal(expRes.ok, true);
       const createdExp = await prisma.operatingExpense.findFirstOrThrow({
-        where: { projectId: proj.id },
+        where: { id: "__REMOVED__" },
         orderBy: { createdAt: "desc" },
       });
       const expId = createdExp.id;
@@ -672,7 +658,6 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
       // 2) POST /api/workers with creditAmount -> decrements Treasury; DELETE /api/workers/[id] -> reverses accrual+payout & restores Treasury
       const wrkRes = await workersPOST(
         makeAuthedReq("/api/workers", "POST", adminToken, {
-          projectId: proj.id,
           harvest: "القطفة الأولى",
           name: `عامل اختبار ${TEST_TAG}`,
           dailyWage: 5000,
@@ -683,7 +668,7 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
       );
       assert.equal(wrkRes.ok, true);
       const createdWrk = await prisma.workerWageEntry.findFirstOrThrow({
-        where: { projectId: proj.id },
+        where: { id: "__REMOVED__" },
         orderBy: { createdAt: "desc" },
       });
       const wrkId = createdWrk.id;
@@ -706,7 +691,6 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
           reason: "تسوية جرد الصندوق بالعجز",
           amount: 2500,
           treasuryAccountId: trCash.treasury.id,
-          projectId: proj.id,
         })
       );
       assert.equal(adjRes.ok, true);
@@ -734,7 +718,6 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
       );
       const invRes = await postSalesInvoice({
         customerId: cust.id,
-        projectId: proj.id,
         amount: 16200,
         currency: "YER",
         date: "2026-05-14",
@@ -789,14 +772,8 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
         update: { rateToYER: 425 },
       });
 
-      const proj = await prisma.project.create({
-        data: {
-          code: `PRJ-FX-${TEST_TAG}`,
-          name: "مشروع عملات",
-          nameAr: "مشروع عملات",
-          nameEn: "FX Test Project",
-        },
-      });
+      const _proj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
+      void _proj;
 
       // Open SAR asset position: 100 SAR @ 425 = 42,500 YER
       const trSar = await createTreasuryAccount({
@@ -844,7 +821,6 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
 
       const fxBill = await postVendorBill({
         vendorId: vendor.id,
-        projectId: proj.id,
         totalAmount: 100,
         currency: "SAR",
         date: "2026-05-01",
@@ -852,7 +828,6 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
       });
       const fxInv = await postSalesInvoice({
         customerId: cust.id,
-        projectId: proj.id,
         amount: 100,
         currency: "SAR",
         date: "2026-05-01",
@@ -993,23 +968,19 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
       assert.ok((parsedSettings.documentSequences?.JV?.nextNumber ?? 0) >= 3);
 
       // Scoped reset precheck + unit reset balance guarantee
-      const projA = await prisma.project.create({
-        data: { code: `PA-${TEST_TAG}`, name: "مشروع أ", nameAr: "مشروع أ", nameEn: "Project A" },
-      });
-      const projB = await prisma.project.create({
-        data: { code: `PB-${TEST_TAG}`, name: "مشروع ب", nameAr: "مشروع ب", nameEn: "Project B" },
-      });
+      const projA = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
+      const _projB = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
+      void _projB;
 
       // Cross-project JE referencing BOTH projA and projB -> must NOT leave unbalanced header when resetting projA!
       const crossJe = await postJournalEntry({
         date: "2026-05-15",
         narrationAr: "قيد مشترك بين مشروعين",
-        projectId: projA.id,
         createdById: adminUserId,
         lines: [
-          { accountId: expenseAccountId, debit: 3000, projectId: projA.id },
-          { accountId: expenseAccountId, debit: 2000, projectId: projB.id },
-          { accountId: cashAccountId, credit: 5000, projectId: projB.id },
+          { accountId: expenseAccountId, debit: 3000},
+          { accountId: expenseAccountId, debit: 2000},
+          { accountId: cashAccountId, credit: 5000},
         ],
       });
 

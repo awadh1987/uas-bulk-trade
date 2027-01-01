@@ -740,7 +740,6 @@ async function handlePost(req: NextRequest) {
               const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
               const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
               const invSpec = resolveInventoryGlAccountSpec(item, controlAccounts);
-              const defProj = await tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } });
               await postJournalEntry({
                 tx,
                 date: postDate,
@@ -749,7 +748,6 @@ async function handlePost(req: NextRequest) {
                 narrationEn: `Inventory Receipt (${item.sku})`,
                 sourceType: "INVENTORY_MOVEMENT",
                 sourceId: itemId,
-                projectId: defProj?.id ?? null,
                 costCenterId: resolvedCcId,
                 createdById: actor.userId ?? undefined,
                 status: "POSTED",
@@ -835,7 +833,6 @@ async function handlePost(req: NextRequest) {
               const cogsSpec = item.cogsAccountId
                 ? { accountId: item.cogsAccountId }
                 : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" };
-              const defProj = await tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } });
               await postJournalEntry({
                 tx,
                 date: postDate,
@@ -844,7 +841,6 @@ async function handlePost(req: NextRequest) {
                 narrationEn: `Inventory Dispatch Commit (${item.sku})`,
                 sourceType: "INVENTORY_MOVEMENT",
                 sourceId: itemId,
-                projectId: defProj?.id ?? null,
                 costCenterId: resolvedCcId,
                 createdById: actor.userId ?? undefined,
                 status: "POSTED",
@@ -923,7 +919,6 @@ async function handlePost(req: NextRequest) {
             const varianceCode = body.contraAccountCode
               ? String(body.contraAccountCode).trim()
               : controlAccounts.inventoryShrinkageAccount || "512301";
-            const defProj = await tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } });
             await postJournalEntry({
               tx,
               date: postDate,
@@ -935,7 +930,6 @@ async function handlePost(req: NextRequest) {
               narrationEn: `Inventory Adjustment (${item.sku})`,
               sourceType: "INVENTORY_MOVEMENT",
               sourceId: itemId,
-              projectId: defProj?.id ?? null,
               costCenterId: resolvedCcId,
               createdById: actor.userId ?? undefined,
               status: "POSTED",

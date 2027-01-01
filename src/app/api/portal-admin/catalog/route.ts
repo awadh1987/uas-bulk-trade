@@ -225,7 +225,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       id: body.id ? String(body.id) : undefined,
       inventoryItemId: body.inventoryItemId ? String(body.inventoryItemId) : null,
       harvestBatchId: body.harvestBatchId ? String(body.harvestBatchId) : null,
-      projectId: body.projectId ? String(body.projectId) : null,
       harvestName: body.harvestName ? String(body.harvestName) : null,
       sku: body.sku ? String(body.sku) : null,
       titleAr: String(body.titleAr || ""),

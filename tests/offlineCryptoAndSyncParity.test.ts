@@ -195,7 +195,6 @@ describe("Phase 2: Offline Ed25519 Signature & Data/Sync Parity", () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          projectId: "p1",
           harvest: "القطفة الأولى",
           grade: "رقم 1",
           harvestedBundles: 120,
@@ -239,7 +238,6 @@ describe("Phase 2: Offline Ed25519 Signature & Data/Sync Parity", () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          projectId: "p1",
           harvest: "القطفة الأولى",
           customer: "عميل نقدي",
           grade: "رقم 1",

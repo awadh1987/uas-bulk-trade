@@ -1,5 +1,7 @@
 "use client";
 
+type UasProject = { id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; parentProjectId?: string; estimatedValue?: number; plannedHarvests?: number; notes?: string; spentAmount?: number; revenueAmount?: number; harvests: string[]; harvestCycles?: Array<{ id: string; name: string; sortOrder: number; isLocked: boolean }>; subProjects?: Array<{ id: string; code?: string; nameAr: string; nameEn?: string; budget?: number; status?: string; notes?: string }> };
+
 import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
   clearIntentIdempotencyKey,
@@ -32,7 +34,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { fmtNum } from "@/lib/formulas";
-import type { UasProject, UasTreasuryAccount, UasUser, VoucherModalPayload } from "@/types/uas";
+import type { UasTreasuryAccount, UasUser, VoucherModalPayload } from "@/types/uas";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { EmptyState } from "@/components/EmptyState";
 import { QuickMasterCreateModal } from "@/components/QuickMasterCreateModal";

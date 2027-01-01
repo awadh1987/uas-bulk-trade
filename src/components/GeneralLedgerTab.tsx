@@ -1,5 +1,7 @@
 "use client";
 
+type UasProject = { id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; parentProjectId?: string; estimatedValue?: number; plannedHarvests?: number; notes?: string; spentAmount?: number; revenueAmount?: number; harvests: string[]; harvestCycles?: Array<{ id: string; name: string; sortOrder: number; isLocked: boolean }>; subProjects?: Array<{ id: string; code?: string; nameAr: string; nameEn?: string; budget?: number; status?: string; notes?: string }> };
+
 import React, { useId, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   clearIntentIdempotencyKey,
@@ -18,7 +20,7 @@ import { BookOpen, CheckCircle2, Paperclip, Pencil, Plus, Printer, RefreshCw, Ro
 import { fmtNum } from "@/lib/formulas";
 import { UasDateInput } from "@/components/UasDateInput";
 import { formatRefreshTimestamp } from "@/lib/uiFormatters";
-import type { UasEnterpriseProfile, UasProject, UasUser } from "@/types/uas";
+import type { UasEnterpriseProfile, UasUser } from "@/types/uas";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { EmptyState } from "@/components/EmptyState";
 import { QuickMasterCreateModal } from "@/components/QuickMasterCreateModal";

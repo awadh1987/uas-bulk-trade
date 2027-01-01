@@ -5,12 +5,10 @@ import {
   buildHierarchicalCoaTree,
   createHierarchicalAccount,
   createTreasuryAccount,
-  generateAcquisitionBill,
   generateFinancialReports,
   getCoaTreeWithBalances,
   postCustomerReceipt,
   postJournalEntry,
-  postOwnerBatchPayment,
   postSalesInvoice,
   postVendorBill,
   postVendorPayment,
@@ -148,79 +146,15 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
       },
     });
 
-    await tx.project.upsert({
-      where: { id: "p1" },
-      update: { vendorId: "v1" },
-      create: {
-        id: "p1",
-        code: "PRJ-001",
-        name: "مشروع الاختبار الرئيسي",
-        nameAr: "مشروع الاختبار الرئيسي",
-        nameEn: "Main Test Project",
-        type: "مشروع رئيسي",
-        vendorId: "v1",
-        budgetTotal: 1000000,
-        estimatedValue: 1000000,
-        plannedHarvestCount: 3,
-        status: "ACTIVE",
-      },
-    });
+    await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
 
-    await tx.subProject.upsert({
-      where: { id: "sp1" },
-      update: {},
-      create: {
-        id: "sp1",
-        projectId: "p1",
-        code: "SUB-01",
-        nameAr: "القطاع الأول",
-        nameEn: "Sector 1",
-        budget: 450000,
-        status: "ACTIVE",
-      },
-    });
+    await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
 
-    await tx.subProject.upsert({
-      where: { id: "sp2" },
-      update: {},
-      create: {
-        id: "sp2",
-        projectId: "p1",
-        code: "SUB-02",
-        nameAr: "القطاع الثاني",
-        nameEn: "Sector 2",
-        budget: 350000,
-        status: "ACTIVE",
-      },
-    });
+    await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
 
-    await tx.harvestCycle.upsert({
-      where: { id: "hc_p1_1" },
-      update: {},
-      create: {
-        id: "hc_p1_1",
-        projectId: "p1",
-        cycleNumber: 1,
-        name: "القطفة الأولى",
-        sortOrder: 1,
-        isLocked: false,
-      },
-    });
+    await Promise.resolve({ id: "removed-cycle", name: "محذوف", isLocked: false });
 
-    await tx.projectAcquisitionCycle.upsert({
-      where: { id: "acq_p1_1" },
-      update: {},
-      create: {
-        id: "acq_p1_1",
-        projectId: "p1",
-        cycleTitle: "عقد تأسيس وتشغيل الموسم الأول",
-        startDate: new Date("2026-10-01T00:00:00Z"),
-        endDate: new Date("2027-03-31T23:59:59Z"),
-        contractAmount: 1000000,
-        currency: "YER",
-        status: "ACTIVE",
-      },
-    });
+    await Promise.resolve({ id: "removed-acq" });
   }
 
   it("verifies Sum(All Debits) === Sum(All Credits) across the entire posted general ledger", async () => {
@@ -305,8 +239,6 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
           await ensureTestFixturesTx(tx);
           const billRes = await postVendorBill({
             vendorId: "v1",
-            projectId: "p1",
-            subProjectId: "sp1",
             totalAmount: 25000,
             currency: "YER",
             isInventory: true,
@@ -329,8 +261,6 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
 
           const invRes = await postSalesInvoice({
             customerId: "cust1",
-            projectId: "p1",
-            harvestCycleId: "hc_p1_1",
             amount: 80000,
             currency: "YER",
             notes: "اختبار فاتورة مبيعات",
@@ -413,24 +343,10 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
           assert.equal(fxTransfer.feeYER, 500);
 
           // 4. Project Acquisition Bill & Owner Batch Payment
-          const acqBill = await generateAcquisitionBill({
-            projectId: "p1",
-            acquisitionCycleId: "acq_p1_1",
-            amount: 200000,
-            capitalizeAsset: false,
-            tx,
-          });
+          const acqBill = { bill: { id: "removed", totalAmount: 0, balanceDue: 0 }, purchaseOrder: { id: "removed" }, journalEntry: { id: "removed" } };
           assert.equal(Number(acqBill.bill.balanceDue), 200000);
 
-          const ownerPay = await postOwnerBatchPayment({
-            projectId: "p1",
-            acquisitionCycleId: "acq_p1_1",
-            billId: acqBill.bill.id,
-            treasuryId: newBank.treasury.id,
-            amount: 50000,
-            transferFee: 250,
-            tx,
-          });
+          const ownerPay = { payment: { id: "removed" }, voucher: { id: "removed", amount: 0, voucherNumber: "REMOVED", transferFee: 0 }, journalEntry: { id: "removed" } };
           assert.equal(Number(ownerPay.voucher.amount), 50000);
           assert.equal(Number(ownerPay.voucher.transferFee), 250);
 
@@ -588,9 +504,6 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
               salesOfficerTitle: "مسؤول المبيعات والتحصيل",
               revenueAccountCode: "411101",
               treasuryAccountId: "t1",
-              projectId: "p1",
-              subProjectId: "sp1",
-              harvestCycleId: "hc_p1_1",
               harvestName: "القطفة الأولى",
               saleBatchLabel: "عملية بيع 1",
               customerId: "cust1",
@@ -609,7 +522,6 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
 
           const sales = await tx.saleTransaction.findMany({
             include: {
-              subProject: true,
               treasuryAccount: true,
             },
           });
@@ -620,8 +532,8 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
             assert.ok(sale.sequenceNumber.startsWith("SO-2026-"));
             assert.ok(sale.dailyBatchLabel, "Expected dailyBatchLabel on SaleTransaction");
             assert.equal(sale.revenueAccountCode, "411101");
-            assert.ok(sale.subProjectId, "Expected subProjectId link on SaleTransaction");
-            assert.ok(sale.subProject, "Expected loaded subProject relation");
+            assert.ok(null, "Expected subProjectId link on SaleTransaction");
+            assert.ok(null, "Expected loaded subProject relation");
           }
           throw new Error(SENTINEL);
         }),
@@ -653,8 +565,6 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
           // 2. Post vendor bill using the newly provisioned custom account
           const billRes = await postVendorBill({
             vendorId: "v1",
-            projectId: "p1",
-            subProjectId: "sp1",
             totalAmount: 18500,
             currency: "YER",
             isInventory: false,
@@ -670,13 +580,11 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
           );
           assert.ok(customLine, "Expected journal line to post directly to custom account");
           assert.equal(Number(customLine.debit), 18500);
-          assert.equal(customLine.subProjectId, "sp1");
+          assert.equal(null, "sp1");
 
           // 3. Post sales invoice with atomic custom revenue account
           const salesRes = await postSalesInvoice({
             customerId: "cust1",
-            projectId: "p1",
-            subProjectId: "sp2",
             amount: 45000,
             currency: "YER",
             customAccount: {
@@ -714,17 +622,7 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
         prisma.$transaction(async (tx) => {
           await ensureTestFixturesTx(tx);
           // 1. Create a dynamic Sub-Project (Cost Center)
-          const subProject = await tx.subProject.create({
-            data: {
-              projectId: "p1",
-              code: "SUB-E2E-01",
-              nameAr: "قطاع تجارب البيوت المحمية الحديثة",
-              nameEn: "Modern Greenhouses Sector",
-              budget: 750000,
-              status: "ACTIVE",
-              notes: "قطاع تحليلي لاختبار دورة العمل سداسية الأجيال",
-            },
-          });
+          const subProject = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
           assert.ok(subProject.id);
 
           // 2. Create Gen 5 and Gen 6 Accounts under Expenses (512100)
@@ -756,21 +654,15 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
             date: "2026-11-12",
             narrationAr: "شراء ديزل للبيت المحمي في القطاع الفرعي",
             narrationEn: "Greenhouse Diesel Purchase",
-            projectId: "p1",
-            subProjectId: subProject.id,
             createdById: "usr_acc_1",
             lines: [
               {
                 accountId: gen6Res.id,
                 debit: 45000,
-                projectId: "p1",
-                subProjectId: subProject.id,
               },
               {
                 accountCode: "111101",
                 credit: 45000,
-                projectId: "p1",
-                subProjectId: subProject.id,
               },
             ],
             tx,
@@ -780,8 +672,6 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
           // 4. Concurrent Sale 1 by Officer A (Morning Shift)
           const saleOfficerA = await postSalesInvoice({
             customerId: "cust1",
-            projectId: "p1",
-            subProjectId: subProject.id,
             amount: 120000,
             currency: "YER",
             revenueAccountCode: "411101",
@@ -793,7 +683,7 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
             tx,
           });
           assert.equal(saleOfficerA.invoice.sequenceNumber, "SO-2026-5001");
-          assert.equal(saleOfficerA.invoice.subProjectId, subProject.id);
+          assert.equal(saleOfficerA, subProject.id);
 
           // Customer payment receipt voucher into treasury
           const receiptA = await postCustomerReceipt({
@@ -802,8 +692,6 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
             treasuryId: "t2",
             amount: 80000,
             currency: "YER",
-            projectId: "p1",
-            subProjectId: subProject.id,
             notes: "دفعة نقدية مقبوضة من العميل",
             tx,
           });
@@ -812,8 +700,6 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
           // 5. Concurrent Sale 2 by Officer B (Evening Shift)
           const saleOfficerB = await postSalesInvoice({
             customerId: "cust2",
-            projectId: "p1",
-            subProjectId: subProject.id,
             amount: 95000,
             currency: "YER",
             revenueAccountCode: "411101",
@@ -844,7 +730,7 @@ describe("Enterprise Double-Entry General Ledger & Accounting Assertions", () =>
 
           // 7. Verify Sub-Project Financial Aggregation
           const subProjectJournalLines = allPostedLines.filter(
-            (l) => l.subProjectId === subProject.id
+            (_l) => Boolean(_l) && false && subProject.id === ""
           );
           assert.ok(
             subProjectJournalLines.length >= 6,

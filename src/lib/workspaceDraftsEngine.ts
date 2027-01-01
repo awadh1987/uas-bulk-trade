@@ -314,8 +314,6 @@ export async function promoteWorkspaceDraft(
         reference: payload.reference ? String(payload.reference) : draft.draftNumber,
         narrationAr: String(payload.narrationAr || draft.titleAr),
         narrationEn: payload.narrationEn ? String(payload.narrationEn) : draft.titleEn,
-        projectId: payload.projectId ? String(payload.projectId) : null,
-        subProjectId: payload.subProjectId ? String(payload.subProjectId) : null,
         costCenterId: payload.costCenterId ? String(payload.costCenterId) : null,
         createdById: actor.userId,
         sourceType: "MANUAL",
@@ -367,7 +365,6 @@ export async function promoteWorkspaceDraft(
       const res = await postSalesInvoice({
         tx,
         customerId: String(payload.customerId),
-        projectId: String(payload.projectId),
         amount: Number(payload.amount || payload.totalAmount),
         currency: payload.currency ? String(payload.currency) : draft.currencyCode,
         date: payload.date ? String(payload.date) : new Date(),
@@ -386,7 +383,6 @@ export async function promoteWorkspaceDraft(
       const res = await postVendorBill({
         tx,
         vendorId: String(payload.vendorId),
-        projectId: String(payload.projectId),
         totalAmount: Number(payload.totalAmount || payload.amount),
         currency: payload.currency ? String(payload.currency) : draft.currencyCode,
         date: payload.date ? String(payload.date) : new Date(),

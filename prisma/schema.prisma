@@ -48,7 +48,6 @@ model Account {
   glVendors           Vendor[]    @relation("VendorGlAccount")
   glWorkers           Worker[]    @relation("WorkerGlAccount")
   glWarehouses        Warehouse[] @relation("WarehouseGlAccount")
-  glProjects          Project[]   @relation("ProjectGlAccount")
 
   isActive   Boolean   @default(true)
   archivedAt DateTime?
@@ -67,10 +66,6 @@ model JournalEntry {
   entryType    String      @default("NORMAL") // NORMAL | OPENING | ADJUSTMENT | YEAR_END_CLOSING
   fiscalYearId String?
   fiscalYear   FiscalYear? @relation(fields: [fiscalYearId], references: [id], onDelete: SetNull)
-  projectId    String?
-  project      Project?    @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  subProjectId String?
-  subProject   SubProject? @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
 
   lines       JournalEntryLine[]
   attachments Attachment[]
@@ -116,12 +111,6 @@ model JournalEntryLine {
   baseCredit    Decimal @default(0)
 
   memo           String?
-  projectId      String?
-  project        Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  subProjectId   String?
-  subProject     SubProject?   @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
-  harvestCycleId String?
-  harvestCycle   HarvestCycle? @relation(fields: [harvestCycleId], references: [id], onDelete: SetNull)
 
   costCenterId String?
   costCenter   CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
@@ -279,129 +268,9 @@ model ExchangeRate {
   @@index([currencyCode, rateDate])
 }
 
-model Project {
-  id                  String    @id @default(cuid())
-  code                String    @unique
-  name                String // Kept for compatibility with operational tabs
-  nameAr              String
-  nameEn              String
-  type                String    @default("مشروع رئيسي") // مشروع رئيسي | مشروع فرعي
-  parentProjectId     String?
-  parentProject       Project?  @relation("ProjectHierarchy", fields: [parentProjectId], references: [id], onDelete: SetNull)
-  childProjects       Project[] @relation("ProjectHierarchy")
-  vendorId            String?
-  ownerVendor         Vendor?   @relation("ProjectOwnerVendor", fields: [vendorId], references: [id], onDelete: SetNull)
-  budgetTotal         Decimal   @default(0)
-  estimatedValue      Decimal   @default(0)
-  plannedHarvestCount Int       @default(1)
-  status              String    @default("ACTIVE")
-  startDate           DateTime?
-  endDate             DateTime?
-  notes               String    @default("")
 
-  subProjects      SubProject[]
-  harvestCycles    HarvestCycle[]
-  acquisitions     ProjectAcquisitionCycle[]
-  journalEntries   JournalEntry[]
-  journalLines     JournalEntryLine[]
-  purchaseOrders   PurchaseOrder[]
-  vendorBills      VendorBill[]
-  paymentVouchers  PaymentVoucher[]
-  salesInvoices    SalesInvoice[]
-  inventoryLots    InventoryLot[]
-  expenses         OperatingExpense[]
-  workerWages      WorkerWageEntry[]
-  sales            SaleTransaction[]
-  inventoryBatches HarvestInventoryBatch[]
-  adjustments      AdjustmentEntry[]
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
 
-  glAccountId  String?
-  glAccount    Account?    @relation("ProjectGlAccount", fields: [glAccountId], references: [id], onDelete: SetNull)
-  costCenterId String?
-  costCenter   CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
-
-  isActive   Boolean   @default(true)
-  archivedAt DateTime?
-}
-
-model ProjectAcquisitionCycle {
-  id             String   @id @default(cuid())
-  projectId      String
-  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  cycleTitle     String
-  startDate      DateTime
-  endDate        DateTime
-  contractAmount Decimal  @default(0)
-  currency       String   @default("YER")
-  status         String   @default("ACTIVE") // DRAFT | ACTIVE | PARTIALLY_PAID | PAID | COMPLETED | VOIDED
-  notes          String?
-
-  purchaseOrders  PurchaseOrder[]
-  vendorBills     VendorBill[]
-  paymentVouchers PaymentVoucher[]
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-}
-
-model SubProject {
-  id        String  @id @default(cuid())
-  projectId String
-  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  code      String
-  nameAr    String
-  nameEn    String
-  budget    Decimal @default(0)
-  status    String  @default("ACTIVE") // ACTIVE | PAUSED | COMPLETED
-  notes     String  @default("")
-  vendorId  String?
-  vendor    Vendor? @relation(fields: [vendorId], references: [id], onDelete: SetNull)
-
-  journalEntries   JournalEntry[]
-  journalLines     JournalEntryLine[]
-  purchaseOrders   PurchaseOrder[]
-  vendorBills      VendorBill[]
-  paymentVouchers  PaymentVoucher[]
-  salesInvoices    SalesInvoice[]
-  receiptVouchers  ReceiptVoucher[]
-  sales            SaleTransaction[]
-  expenses         OperatingExpense[]
-  workerWages      WorkerWageEntry[]
-  inventoryBatches HarvestInventoryBatch[]
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @default(now()) @updatedAt
-
-  @@unique([projectId, code])
-}
-
-model HarvestCycle {
-  id             String    @id @default(cuid())
-  projectId      String
-  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  cycleNumber    Int       @default(1)
-  name           String
-  sortOrder      Int       @default(0)
-  isLocked       Boolean   @default(false)
-  lockedByUserId String?
-  lockedById     String?
-  lockedAt       DateTime?
-  createdAt      DateTime  @default(now())
-
-  inventoryLots    InventoryLot[]
-  journalLines     JournalEntryLine[]
-  salesInvoices    SalesInvoice[]
-  expenses         OperatingExpense[]
-  workerWages      WorkerWageEntry[]
-  sales            SaleTransaction[]
-  inventoryBatches HarvestInventoryBatch[]
-  adjustments      AdjustmentEntry[]
-
-  @@unique([projectId, name])
-}
 
 // ---------------------------------------------------------
 // 3. PROCUREMENT & VENDORS
@@ -421,8 +290,6 @@ model Vendor {
   accountId String  @unique // Linked Tier 5 Payables Account (2111xx)
   account   Account @relation(fields: [accountId], references: [id], onDelete: Restrict)
 
-  ownedProjects  Project[]        @relation("ProjectOwnerVendor")
-  subProjects    SubProject[]
   purchaseOrders PurchaseOrder[]
   bills          VendorBill[]
   payments       PaymentVoucher[]
@@ -449,12 +316,6 @@ model PurchaseOrder {
   poNumber           String                   @unique // e.g. "PO-2026-0042"
   vendorId           String
   vendor             Vendor                   @relation(fields: [vendorId], references: [id], onDelete: Restrict)
-  projectId          String
-  project            Project                  @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  subProjectId       String?
-  subProject         SubProject?              @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
-  acquisitionCycleId String?
-  acquisitionCycle   ProjectAcquisitionCycle? @relation(fields: [acquisitionCycleId], references: [id], onDelete: SetNull)
   warehouseId        String?
 
   date           DateTime  @default(now())
@@ -546,14 +407,8 @@ model VendorBill {
   unappliedAmount    Decimal                  @default(0)
   vendorId           String
   vendor             Vendor                   @relation(fields: [vendorId], references: [id], onDelete: Restrict)
-  projectId          String
-  project            Project                  @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  subProjectId       String?
-  subProject         SubProject?              @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
   purchaseOrderId    String?
   purchaseOrder      PurchaseOrder?           @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
-  acquisitionCycleId String?
-  acquisitionCycle   ProjectAcquisitionCycle? @relation(fields: [acquisitionCycleId], references: [id], onDelete: SetNull)
 
   date           DateTime
   dueDate        DateTime?
@@ -633,12 +488,6 @@ model PaymentVoucher {
   baseAmount         Decimal                  @default(0)
   referenceNumber    String?
   notes              String?
-  projectId          String?
-  project            Project?                 @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  subProjectId       String?
-  subProject         SubProject?              @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
-  acquisitionCycleId String?
-  acquisitionCycle   ProjectAcquisitionCycle? @relation(fields: [acquisitionCycleId], references: [id], onDelete: SetNull)
   journalEntryId     String?
   qrVerificationHash String?
 
@@ -699,12 +548,6 @@ model SalesInvoice {
   unappliedAmount   Decimal       @default(0)
   customerId        String
   customer          Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  projectId         String?
-  project           Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  subProjectId      String?
-  subProject        SubProject?   @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
-  harvestCycleId    String?
-  harvestCycle      HarvestCycle? @relation(fields: [harvestCycleId], references: [id], onDelete: SetNull)
 
   sequenceNumber     String? // e.g. "SO-2026-0001"
   dailyBatchLabel    String?
@@ -783,8 +626,6 @@ model ReceiptVoucher {
   unappliedAmount        Decimal         @default(0)
   treasuryId             String
   treasury               TreasuryAccount @relation(fields: [treasuryId], references: [id], onDelete: Restrict)
-  subProjectId           String?
-  subProject             SubProject?     @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
 
   amount             Decimal
   currency           String   @default("YER")
@@ -814,10 +655,6 @@ model ReceiptVoucher {
 model InventoryLot {
   id              String        @id @default(cuid())
   lotNumber       String        @unique
-  projectId       String?
-  project         Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  harvestCycleId  String?
-  harvestCycle    HarvestCycle? @relation(fields: [harvestCycleId], references: [id], onDelete: SetNull)
   itemId          String?
   warehouseId     String?
   grade           String // "صنف 1", "صنف 2", "روس", "بزغة" or warehouse SKU lot
@@ -840,21 +677,6 @@ model InventoryLot {
   @@index([itemId, warehouseId, expiresAt])
 }
 
-model HarvestInventoryBatch {
-  id               String        @id @default(cuid())
-  projectId        String
-  project          Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  subProjectId     String?
-  subProject       SubProject?   @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
-  harvestCycleId   String?
-  harvestCycle     HarvestCycle? @relation(fields: [harvestCycleId], references: [id], onDelete: SetNull)
-  harvestName      String
-  productGrade     String
-  harvestedBundles Int
-  shrinkageBundles Int           @default(0)
-  notes            String        @default("")
-  createdAt        DateTime      @default(now())
-}
 
 // ---------------------------------------------------------
 // 6. TREASURY, FIELD OPERATIONS & USERS
@@ -905,12 +727,6 @@ model TreasuryAccount {
 
 model OperatingExpense {
   id             String        @id @default(cuid())
-  projectId      String
-  project        Project       @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  subProjectId   String?
-  subProject     SubProject?   @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
-  harvestCycleId String?
-  harvestCycle   HarvestCycle? @relation(fields: [harvestCycleId], references: [id], onDelete: SetNull)
   harvestName    String
   category       String // وقود/محروقات | وجبات غذائية | مواد غذائية | أجور نقل | أخرى
   subType        String
@@ -952,12 +768,6 @@ model WorkerWageEntry {
   workerId       String
   worker         Worker               @relation(fields: [workerId], references: [id], onDelete: Restrict)
   workerName     String
-  projectId      String
-  project        Project              @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  subProjectId   String?
-  subProject     SubProject?          @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
-  harvestCycleId String?
-  harvestCycle   HarvestCycle?        @relation(fields: [harvestCycleId], references: [id], onDelete: SetNull)
   harvestName    String
   dailyWage      Decimal
   daysWorked     Decimal
@@ -982,12 +792,6 @@ model SaleTransaction {
   treasuryAccountId  String?
   treasuryAccount    TreasuryAccount? @relation(fields: [treasuryAccountId], references: [id], onDelete: SetNull)
 
-  projectId        String?
-  project          Project?             @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  subProjectId     String?
-  subProject       SubProject?          @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
-  harvestCycleId   String?
-  harvestCycle     HarvestCycle?        @relation(fields: [harvestCycleId], references: [id], onDelete: SetNull)
   harvestName      String
   saleBatchLabel   String
   customerId       String
@@ -1078,7 +882,7 @@ model AuditLog {
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
   action    String // CREATE, UPDATE, POST, VOID, LOCK
-  entity    String // "JournalEntry", "VendorBill", "HarvestCycle"
+  entity    String // "JournalEntry", "VendorBill"
   entityId  String
   details   Json
   ipAddress String?
@@ -1107,10 +911,6 @@ model ImmutableAuditLog {
 
 model AdjustmentEntry {
   id             String        @id @default(cuid())
-  projectId      String?
-  project        Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  harvestCycleId String?
-  harvestCycle   HarvestCycle? @relation(fields: [harvestCycleId], references: [id], onDelete: SetNull)
   periodLabel    String
   reason         String
   amountYER      Decimal
@@ -1572,7 +1372,6 @@ model CostCenter {
   vendors         Vendor[]
   workers         Worker[]
   warehouses      Warehouse[]
-  projects        Project[]
   journalLines    JournalEntryLine[]
   salesInvoices   SalesInvoice[]
   vendorBills     VendorBill[]
@@ -1959,8 +1758,6 @@ model ClientGoodsRequest {
   totalEstimated            Decimal             @default(0)
   totalConfirmed            Decimal             @default(0)
   currency                  String              @default("YER")
-  projectId                 String?
-  subProjectId              String?
   harvestName               String?
   linkedInvoiceId           String?
   linkedSaleId              String?
@@ -2238,7 +2035,6 @@ model PortalCatalogBoardItem {
   id                 String    @id @default(cuid())
   inventoryItemId    String?
   harvestBatchId     String?
-  projectId          String?
   harvestName        String?
   sku                String?
   titleAr            String
@@ -2541,7 +2337,6 @@ model FixedAsset {
   accumDeprAccountCode      String                   @default("122101")
   deprExpenseAccountCode    String                   @default("533101")
   costCenterId              String?
-  projectId                 String?
   vendorId                  String?
   treasuryId                String?
   acquisitionJournalEntryId String?
@@ -2704,7 +2499,6 @@ model PettyCashVoucher {
   expenseAccountId String?
   sourceTreasuryId String?
   costCenterId     String?
-  projectId        String?
   description      String
   receiptRef       String?
   status           String        @default("POSTED") // POSTED | VOIDED
@@ -2866,7 +2660,6 @@ model BudgetLine {
   budget         BudgetHeader @relation(fields: [budgetId], references: [id], onDelete: Cascade)
   accountId      String
   costCenterId   String?
-  projectId      String?
   month          Int // 1..12
   periodCode     String // e.g. "2026-05"
   budgetedAmount Decimal      @default(0)
@@ -2874,7 +2667,7 @@ model BudgetLine {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
-  @@unique([budgetId, accountId, costCenterId, projectId, month])
+  @@unique([budgetId, accountId, costCenterId, month])
   @@index([tenantSlug, periodCode, accountId])
   @@index([costCenterId, periodCode])
 }
@@ -3037,7 +2830,6 @@ model PosShift {
   registerCode          String                @default("POS-01")
   warehouseId           String
   treasuryId            String
-  projectId             String
   costCenterId          String?
   cashierUserId         String
   cashierName           String

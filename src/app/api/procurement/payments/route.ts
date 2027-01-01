@@ -52,7 +52,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         vendor: { select: { id: true, code: true, nameAr: true, nameEn: true, phone: true } },
         bill: { select: { id: true, billNumber: true, totalAmount: true, balanceDue: true } },
         treasury: { select: { id: true, code: true, nameAr: true, nameEn: true, currency: true } },
-        subProject: { select: { id: true, code: true, nameAr: true } },
       },
       orderBy: [{ date: "desc" }, { id: "desc" }],
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip }),
@@ -84,10 +83,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         transferFee: Number(p.transferFee),
         currency: p.currency,
         referenceNumber: p.referenceNumber,
-        projectId: p.projectId,
-        subProjectId: p.subProjectId,
-        subProject: p.subProject,
-        acquisitionCycleId: p.acquisitionCycleId,
         notes: p.notes,
         journalEntryId: p.journalEntryId,
         qrVerificationHash: p.qrVerificationHash,
@@ -135,9 +130,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const vendorId = String(body.vendorId || "").trim();
       const billId = body.billId ? String(body.billId).trim() : null;
-      const projectId = body.projectId ? String(body.projectId).trim() : null;
-      const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
-      const acquisitionCycleId = body.acquisitionCycleId ? String(body.acquisitionCycleId).trim() : null;
       const treasuryId = String(body.treasuryId || "").trim();
       const amount = Number(body.amount) || 0;
       const transferFee = Number(body.transferFee) || 0;
@@ -159,9 +151,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         vendorId,
         billId,
         allocations,
-        projectId,
-        subProjectId,
-        acquisitionCycleId,
         treasuryId,
         amount,
         transferFee,
@@ -232,7 +221,7 @@ async function handlePaymentUpdate(req: NextRequest) {
         ? body.subProjectId
           ? String(body.subProjectId).trim()
           : null
-        : existing.subProjectId;
+        : null;
     const nextDate = body.date ? new Date(String(body.date)) : existing.date;
     const nextNotes =
       body.notes !== undefined ? (body.notes ? String(body.notes).trim() : null) : existing.notes;
@@ -251,7 +240,7 @@ async function handlePaymentUpdate(req: NextRequest) {
       Math.abs(nextAmount - Number(existing.amount)) > 0.005 ||
       Math.abs(nextFee - Number(existing.transferFee)) > 0.005 ||
       nextTreasuryId !== existing.treasuryId ||
-      nextSubProjectId !== existing.subProjectId ||
+      nextSubProjectId !== null ||
       Boolean(nextAllocsInput);
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -317,7 +306,7 @@ async function handlePaymentUpdate(req: NextRequest) {
           voucherNumber: existing.voucherNumber,
           notes: nextNotes,
           allocations: targetAllocs,
-          defaultProjectId: existing.projectId,
+          defaultProjectId: null,
           defaultSubProjectId: nextSubProjectId,
           unappliedAccountCode: existing.unappliedAccountCode,
         });
@@ -336,8 +325,6 @@ async function handlePaymentUpdate(req: NextRequest) {
           narrationEn: `Amended Payment Voucher ${existing.voucherNumber}`,
           sourceType: "VENDOR_PAYMENT",
           sourceId: existing.id,
-          projectId: existing.projectId,
-          subProjectId: nextSubProjectId,
           createdById: auth.actor.userId ?? undefined,
           skipApprovalCheck: true,
           lines: [
@@ -349,8 +336,6 @@ async function handlePaymentUpdate(req: NextRequest) {
                 currency: payCurr,
                 exchangeRate: payRate,
                 memo: `رسوم تحويل معدلة ${existing.voucherNumber}`,
-                projectId: existing.projectId,
-                subProjectId: nextSubProjectId,
               }]
               : []),
             ...(applied.fxLine ? [applied.fxLine] : []),
@@ -360,8 +345,6 @@ async function handlePaymentUpdate(req: NextRequest) {
               currency: payCurr,
               exchangeRate: payRate,
               memo: `صرف من ${nextTreasury.nameAr}`,
-              projectId: existing.projectId,
-              subProjectId: nextSubProjectId,
             },
           ],
         });
@@ -377,7 +360,6 @@ async function handlePaymentUpdate(req: NextRequest) {
         data: {
           date: nextDate,
           treasuryId: nextTreasuryId,
-          subProjectId: nextSubProjectId,
           amount: nextAmount,
           transferFee: nextFee,
           foreignAmount: nextAmount,

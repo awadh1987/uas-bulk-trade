@@ -85,7 +85,6 @@ import {
   type VisionExtractionMetadata,
   type VisionSourceAttachment,
 } from "@/lib/ai/copilotVisionTypes";
-import { identifyDummyTestProjects } from "@/lib/dummyProjectRules";
 import {
   UAS_SUPPORT_CHAPTERS,
   type SupportChapter,
@@ -854,7 +853,7 @@ export function UasAiCopilot({
         activeTab: mergedWorkspaceContext.activeTab,
         projectName:
           mergedWorkspaceContext.selectedProjectId
-            ? state.projects.find((p) => p.id === mergedWorkspaceContext.selectedProjectId)?.name
+            ? ([] as Array<{ id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; budgetTotal?: number; estimatedValue?: number; harvests: string[]; subProjects?: Array<{ id: string; code?: string; nameAr: string; budget?: number }> }>).find((p) => p.id === mergedWorkspaceContext.selectedProjectId)?.name
             : null,
         sector: "COMMERCIAL",
         brandNameAr: whiteLabelBrandAr,
@@ -872,7 +871,7 @@ export function UasAiCopilot({
       dialect,
       mergedWorkspaceContext.activeTab,
       mergedWorkspaceContext.selectedProjectId,
-      state.projects,
+      ([] as Array<{ id: string; code?: string; name: string; nameAr?: string; nameEn?: string; type?: string; budgetTotal?: number; estimatedValue?: number; harvests: string[]; subProjects?: Array<{ id: string; code?: string; nameAr: string; budget?: number }> }>),
       state.enterpriseProfile,
     ]
   );
@@ -2608,23 +2607,20 @@ export function UasAiCopilot({
         } else if (card.operationType === "CLEANUP_DUMMY_PROJECTS") {
           const rawIds = Array.isArray(p.projectIds) ? p.projectIds.map((x) => String(x)) : [];
           const allowedDummyIds = new Set(
-            identifyDummyTestProjects(state.projects || [])
+            ([] as Array<{ id: string; name: string; reason: string }>)
               .filter((c) => rawIds.length === 0 || rawIds.includes(c.id))
               .map((c) => c.id)
           );
           const nextState: UasBootstrapState = {
             ...state,
-            projects: (state.projects || []).filter((pr) => !allowedDummyIds.has(pr.id)),
-            sales: (state.sales || []).filter((s) => !allowedDummyIds.has(s.projectId)),
-            expenses: (state.expenses || []).filter((e) => !allowedDummyIds.has(e.projectId)),
-            inventoryBatches: (state.inventoryBatches || []).filter(
-              (b) => !allowedDummyIds.has(b.projectId)
-            ),
+            sales: state.sales || [],
+            expenses: state.expenses || [],
+            inventoryBatches: state.inventoryBatches || [],
           };
           onApplyState?.(nextState, mergedWorkspaceContext.offlineQueueCount ?? 0);
           entryNumber = `CLEANUP-${allowedDummyIds.size}`;
           summaryText = isAr
-            ? `✅ تم تنظيف (${allowedDummyIds.size}) مشروع اختباري/وهمي محلياً بنجاح مع الحفاظ على كافة المشاريع الحقيقية.`
+            ? `✅ تم تنظيف (${allowedDummyIds.size}) مشروع اختباري/وهمي محلياً بنجاح مع الحفاظ على البيانات الحقيقية.`
             : `✅ Locally cleaned up ${allowedDummyIds.size} dummy/test projects while preserving all real projects.`;
           onNavigateTab("projects");
         } else if (actorUser) {

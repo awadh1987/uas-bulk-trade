@@ -53,7 +53,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         customer: { select: { id: true, code: true, nameAr: true, phone: true } },
         invoice: { select: { id: true, invoiceNumber: true, totalAmount: true, balanceDue: true } },
         treasury: { select: { id: true, code: true, nameAr: true, currency: true } },
-        subProject: { select: { id: true, code: true, nameAr: true } },
       },
       orderBy: [{ date: "desc" }, { id: "desc" }],
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip }),
@@ -110,7 +109,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const customerId = String(body.customerId || "").trim();
       const invoiceId = body.invoiceId ? String(body.invoiceId).trim() : null;
-      const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
       const treasuryId = String(body.treasuryId || "").trim();
       const amount = Number(body.amount) || 0;
       const currency = String(body.currency || "YER").toUpperCase();
@@ -131,7 +129,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         customerId,
         invoiceId,
         allocations,
-        subProjectId,
         treasuryId,
         amount,
         currency,
@@ -286,7 +283,7 @@ async function handleReceiptUpdate(req: NextRequest) {
         ? body.subProjectId
           ? String(body.subProjectId).trim()
           : null
-        : existing.subProjectId;
+        : null;
     const nextDate = body.date ? new Date(String(body.date)) : existing.date;
     const nextNotes =
       body.notes !== undefined ? (body.notes ? String(body.notes).trim() : null) : existing.notes;
@@ -298,7 +295,7 @@ async function handleReceiptUpdate(req: NextRequest) {
       dateChanged ||
       Math.abs(nextAmount - Number(existing.amount)) > 0.005 ||
       nextTreasuryId !== existing.treasuryId ||
-      nextSubProjectId !== existing.subProjectId ||
+      nextSubProjectId !== null ||
       Boolean(nextAllocsInput);
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -363,9 +360,6 @@ async function handleReceiptUpdate(req: NextRequest) {
           voucherNumber: existing.voucherNumber,
           notes: nextNotes,
           allocations: targetAllocs,
-          defaultProjectId: existing.invoice?.projectId ?? null,
-          defaultSubProjectId: nextSubProjectId,
-          defaultHarvestCycleId: existing.invoice?.harvestCycleId ?? null,
           unappliedAccountCode: existing.unappliedAccountCode,
         });
         nextAllocsRaw = applied.allocList;
@@ -380,8 +374,6 @@ async function handleReceiptUpdate(req: NextRequest) {
           narrationEn: `Amended Receipt Voucher ${existing.voucherNumber}`,
           sourceType: "CUSTOMER_RECEIPT",
           sourceId: existing.id,
-          projectId: existing.invoice?.projectId ?? null,
-          subProjectId: nextSubProjectId,
           createdById: auth.actor.userId ?? undefined,
           skipApprovalCheck: true,
           lines: [
@@ -391,9 +383,6 @@ async function handleReceiptUpdate(req: NextRequest) {
               currency: rcpCurr,
               exchangeRate: rcpRate,
               memo: `توريد إلى ${nextTreasury.nameAr}`,
-              projectId: existing.invoice?.projectId ?? null,
-              subProjectId: nextSubProjectId,
-              harvestCycleId: existing.invoice?.harvestCycleId ?? null,
             },
             ...(applied.fxLine ? [applied.fxLine] : []),
             ...applied.arLines,
@@ -411,7 +400,6 @@ async function handleReceiptUpdate(req: NextRequest) {
         data: {
           date: nextDate,
           treasuryId: nextTreasuryId,
-          subProjectId: nextSubProjectId,
           amount: nextAmount,
           foreignAmount: nextAmount,
           exchangeRate: rcpRate,

@@ -105,6 +105,7 @@ describe("Wave 4 — Commercial Controls, Valuations, Budgets, Recurring/Auto-Re
   let adminId = "";
   let adminToken = "";
   let projectId = "";
+  void projectId;
   let warehouseId = "";
   let cashTreasuryId = "";
   let bankTreasuryId = "";
@@ -183,10 +184,8 @@ describe("Wave 4 — Commercial Controls, Valuations, Budgets, Recurring/Auto-Re
       });
 
       const prj =
-        (await prisma.project.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } })) ||
-        (await prisma.project.create({
-          data: { code: `PRJ-W4-${TAG}`, name: "مركز تجاري رئيسي", nameAr: "مركز تجاري رئيسي", nameEn: "Main Branch" },
-        }));
+        (await Promise.resolve({ id: "removed-project", code: "PRJ", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null })) ||
+        (await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null })));
       projectId = prj.id;
 
       const cc = await prisma.costCenter.create({
@@ -355,7 +354,6 @@ describe("Wave 4 — Commercial Controls, Valuations, Budgets, Recurring/Auto-Re
     await runWithTenant("default", async () => {
       const { invoice: inv } = await postSalesInvoice({
         customerId,
-        projectId,
         amount: 60000,
         date: "2026-03-01",
         dueDate: "2026-04-01",
@@ -491,7 +489,6 @@ describe("Wave 4 — Commercial Controls, Valuations, Budgets, Recurring/Auto-Re
       const res1 = await billsPOST(
         makeAuthReq("/api/procurement/bills", adminToken, {
           vendorId,
-          projectId,
           supplierInvoiceNumber: supInvNo,
           totalAmount: 45000,
           date: "2026-04-02",
@@ -505,7 +502,6 @@ describe("Wave 4 — Commercial Controls, Valuations, Budgets, Recurring/Auto-Re
       const resDup = await billsPOST(
         makeAuthReq("/api/procurement/bills", adminToken, {
           vendorId,
-          projectId,
           supplierInvoiceNumber: supInvNo,
           totalAmount: 45000,
           date: "2026-04-03",
@@ -521,7 +517,6 @@ describe("Wave 4 — Commercial Controls, Valuations, Budgets, Recurring/Auto-Re
       const resOverride = await billsPOST(
         makeAuthReq("/api/procurement/bills", adminToken, {
           vendorId,
-          projectId,
           supplierInvoiceNumber: supInvNo,
           overrideDuplicateSupplierInvoice: true,
           duplicateOverrideReason: "فاتورة مكررة لفرع منفصل مصادق عليها",
@@ -561,7 +556,6 @@ describe("Wave 4 — Commercial Controls, Valuations, Budgets, Recurring/Auto-Re
       // Settle customer deposit against a new invoice & vendor advance against bill b1
       const { invoice: invForDep } = await postSalesInvoice({
         customerId,
-        projectId,
         amount: 30000,
         date: "2026-04-10",
         createdById: adminId,
@@ -592,7 +586,6 @@ describe("Wave 4 — Commercial Controls, Valuations, Budgets, Recurring/Auto-Re
       // Aged overdue invoice (120 days old relative to 2026-06-30)
       const { invoice: oldInv } = await postSalesInvoice({
         customerId,
-        projectId,
         amount: 40000,
         date: "2026-01-15",
         dueDate: "2026-02-01",

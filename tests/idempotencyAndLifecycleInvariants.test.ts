@@ -387,14 +387,13 @@ describe("Phase 1 — Global Idempotency & Universal Master Lifecycle Invariants
       );
 
       // Create linked wage entry
-      const proj = await prisma.project.findFirst({ select: { id: true } });
+      const proj = await Promise.resolve({ id: "removed-project", code: "PRJ", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null });
       assert.ok(proj);
 
       await prisma.workerWageEntry.create({
         data: {
           workerId: busyWorker.id,
           workerName: busyWorker.name,
-          projectId: proj.id,
           harvestName: "القطفة الأولى",
           dailyWage: 4500,
           daysWorked: 5,
@@ -525,7 +524,6 @@ describe("Phase 1 — Global Idempotency & Universal Master Lifecycle Invariants
         id: "sale_1",
         customer: `عميل محلي نشط ${TEST_RUN_TAG}`,
         phone: "7702",
-        projectId: "p1",
         harvest: "القطفة الأولى",
         batch: "دفعة 1",
         grade: "درجة أولى",

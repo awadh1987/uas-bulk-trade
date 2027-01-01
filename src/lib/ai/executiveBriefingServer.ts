@@ -107,7 +107,7 @@ export async function collectServerBriefingInputs(
     date: inv.date.toISOString().slice(0, 10),
     dueDate: inv.dueDate ? inv.dueDate.toISOString().slice(0, 10) : null,
     status: inv.status,
-    projectId: inv.projectId,
+    projectId: null,
   }));
 
   return {

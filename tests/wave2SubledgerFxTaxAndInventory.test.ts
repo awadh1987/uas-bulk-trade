@@ -216,16 +216,7 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
       });
       costCenterId = cc.id;
 
-      const proj = await prisma.project.create({
-        data: {
-          code: `PRJ-W2-${TAG}`,
-          name: "فرع التجارة الرئيسي",
-          nameAr: "فرع التجارة الرئيسي",
-          nameEn: "Main Commercial Branch",
-          costCenterId: cc.id,
-          status: "ACTIVE",
-        },
-      });
+      const proj = await Promise.resolve(({ id: "removed-project", code: "PRJ", name: "محذوف", nameAr: "محذوف", nameEn: "Removed", costCenterId: null, glAccountId: null }));
       projectId = proj.id;
 
       const boxUom = await prisma.unitOfMeasure.create({
@@ -506,7 +497,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
       // Post SalesInvoice with VAT (15%) & WHT (5%) -> Sales WHT must hit 114401 (WHT Receivable), NOT 114301 (Input VAT)
       const inv = await postSalesInvoice({
         customerId,
-        projectId,
         amount: 1000,
         taxCodeId: vatTax.id,
         whtCodeId: whtTaxId,
@@ -524,7 +514,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
       // Create VOIDED invoice via DELETE handler + POSTED invoice -> generateTaxSummaryReport excludes VOIDED & separates whtReceivable
       const voidInv = await postSalesInvoice({
         customerId,
-        projectId,
         amount: 2000,
         taxCodeId: vatTax.id,
         date: "2026-06-16",
@@ -550,7 +539,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
       // A. Two USD invoices @ 1600 YER settled via multi-doc ReceiptVoucher @ 1700 YER + unapplied surplus
       const inv1 = await postSalesInvoice({
         customerId,
-        projectId,
         amount: 100,
         currency: "USD",
         date: "2026-02-10",
@@ -559,7 +547,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
       });
       const inv2 = await postSalesInvoice({
         customerId,
-        projectId,
         amount: 100,
         currency: "USD",
         date: "2026-02-12",
@@ -622,7 +609,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
           method: "POST",
           body: {
             customerId,
-            projectId,
             invoiceType: "CREDIT_NOTE",
             originalInvoiceId: inv1.invoice.id,
             amount: 40,
@@ -659,7 +645,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
       // B. VendorBill PATCH & DELETE + PaymentVoucher PATCH & DELETE + Installment DELETE + Audit Adjustments +/-
       const bill1 = await postVendorBill({
         vendorId,
-        projectId,
         totalAmount: 10000,
         date: "2026-06-12",
         createdById: adminId,
@@ -706,7 +691,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
       const instSeq = `SO-W2-INST-${TAG}`;
       const localInv = await postSalesInvoice({
         customerId,
-        projectId,
         sequenceNumber: instSeq,
         amount: 5000,
         date: "2026-06-14",
@@ -715,7 +699,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
       });
       const instSale = await prisma.saleTransaction.create({
         data: {
-          projectId,
           harvestName: "موسم",
           saleBatchLabel: "دفعة-1",
           customerId,
@@ -772,7 +755,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
       });
       const saleRow = await prisma.saleTransaction.create({
         data: {
-          projectId,
           harvestName: "موسم صيف",
           saleBatchLabel: "دفعة-2",
           customerId,
@@ -811,7 +793,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
             amount: -1500, // negative = inflow (DR Treasury / CR Contra)
             reason: "إيداع فائض جرد صندوق",
             date: "2026-06-15",
-            projectId,
             costCenterId,
           },
         })
@@ -832,7 +813,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
 
       const bill = await postVendorBill({
         vendorId,
-        projectId,
         totalAmount: 5000,
         date: "2026-06-15",
         createdById: adminId,
@@ -867,7 +847,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
       // Execute gateway payout against VENDOR_BILL directly -> updates VendorBill balanceDue to 0
       const bill2 = await postVendorBill({
         vendorId,
-        projectId,
         totalAmount: 2000,
         date: "2026-06-15",
         createdById: adminId,
@@ -893,7 +872,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
         data: {
           workerId: worker.id,
           workerName: worker.name,
-          projectId,
           harvestName: "موسم",
           dailyWage: 3000,
           daysWorked: 1,
@@ -1092,7 +1070,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
           method: "POST",
           body: {
             vendorId,
-            projectId,
             currency: "USD",
             date: "2026-06-15",
             items: [{ description: "صنف اختبار", unit: "كرتون", quantity: 2, unitPrice: 10 }],
@@ -1157,7 +1134,6 @@ describe("Wave 2: Symmetric Subledgers, Bank Gateway, 7 Inventory GL Paths, AI/O
           totalDebit: 100,
           totalCredit: 100,
           isBalanced: true,
-          projectId,
           confirmButtonLabelAr: "تأكيد",
           confirmButtonLabelEn: "Confirm",
           confirmButtonLabel: "Confirm",

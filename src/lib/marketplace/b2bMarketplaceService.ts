@@ -4,7 +4,6 @@ import {
   createVendorWithAccountTx,
   ensureCustomerWithAccountTx,
 } from "@/lib/accounting/ledgerService";
-import { ensureDefaultCommercialProjectTx } from "@/lib/ops/core2OpsService";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import {
   createPortalSubmission,
@@ -254,7 +253,6 @@ export async function createB2bMarketplaceOrder(params: {
         });
       }
 
-      const defaultProject = await ensureDefaultCommercialProjectTx(tx);
       const subTotal =
         Math.round(sellerPreview.resolvedLines.reduce((s, l) => s + l.totalPrice, 0) * 100) / 100;
       const count = await tx.purchaseOrder.count();
@@ -265,7 +263,6 @@ export async function createB2bMarketplaceOrder(params: {
           tenantSlug: canonicalBuyer,
           poNumber,
           vendorId: vendor.id,
-          projectId: defaultProject.id,
           status: "APPROVED",
           workflowStatus: "po_sent",
           sentAt: new Date(),

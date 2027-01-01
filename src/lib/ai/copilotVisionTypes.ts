@@ -418,8 +418,8 @@ export function mapVisionExtractionToDraftTool(
     return {
       toolName: "draft_harvest_batch",
       args: {
-        projectId: ctx?.selectedProjectId ?? ctx?.state?.projects?.[0]?.id,
-        projectName: raw.projectName || ctx?.state?.projects?.[0]?.name,
+        projectId: ctx?.selectedProjectId ?? ([] as Array<{ id: string; code?: string; name: string; nameAr?: string; nameEn?: string; harvests: string[] }>)?.[0]?.id,
+        projectName: raw.projectName || ([] as Array<{ id: string; code?: string; name: string; nameAr?: string; nameEn?: string; harvests: string[] }>)?.[0]?.name,
         harvest: raw.harvest || ctx?.selectedHarvest || items[0]?.harvest || "القطفة الأولى",
         grade: raw.grade || items[0]?.grade || "درجة أولى",
         harvestedBundles,
@@ -459,8 +459,8 @@ export function mapVisionExtractionToDraftTool(
           raw.paidAmount !== undefined && Number(raw.paidAmount) >= 0
             ? Number(raw.paidAmount)
             : totalAmount,
-        projectId: ctx?.selectedProjectId ?? ctx?.state?.projects?.[0]?.id,
-        harvest: raw.harvest || ctx?.selectedHarvest || ctx?.state?.projects?.[0]?.harvests?.[0] || "القطفة الأولى",
+        projectId: ctx?.selectedProjectId ?? ([] as Array<{ id: string; code?: string; name: string; nameAr?: string; nameEn?: string; harvests: string[] }>)?.[0]?.id,
+        harvest: raw.harvest || ctx?.selectedHarvest || ([] as Array<{ id: string; code?: string; name: string; nameAr?: string; nameEn?: string; harvests: string[] }>)?.[0]?.harvests?.[0] || "القطفة الأولى",
         grade: raw.grade || items[0]?.grade || items[0]?.description || "رقم 1",
         currency,
       },
@@ -489,7 +489,7 @@ export function mapVisionExtractionToDraftTool(
       amount: totalAmount,
       date: raw.date,
       currency,
-      projectId: ctx?.selectedProjectId ?? ctx?.state?.projects?.[0]?.id,
+      projectId: ctx?.selectedProjectId ?? ([] as Array<{ id: string; code?: string; name: string; nameAr?: string; nameEn?: string; harvests: string[] }>)?.[0]?.id,
       harvest: raw.harvest || ctx?.selectedHarvest,
     },
   };

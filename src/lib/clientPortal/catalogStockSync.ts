@@ -1,10 +1,5 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import {
-  normalizeReconciliationText,
-  reconcileHarvestInventory,
-} from "@/lib/harvestReconciliation";
-import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import type { CatalogAvailabilityStatus } from "@/lib/clientPortal/portalTypes";
 
 type TxOrClient = Prisma.TransactionClient | typeof prisma;
@@ -20,9 +15,8 @@ export function computeBoardAvailabilityFromStock(
 }
 
 /**
- * Synchronizes published/draft PortalCatalogBoardItem remainingQty and availabilityStatus
- * directly from HarvestInventoryBatch - SaleTransaction reconciliation AND InventoryItem
- * StockBalance (quantityOnHand - quantityReserved).
+ * Synchronizes published/draft PortalCatalogBoardItem remainingQty, availabilityStatus,
+ * and media from InventoryItem StockBalance (onHandBaseQty - reservedBaseQty - outboundStagedBaseQty).
  */
 export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Promise<{
   updatedCount: number;
@@ -30,11 +24,7 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
   const boardItems = await tx.portalCatalogBoardItem
     .findMany({
       where: {
-        OR: [
-          { harvestBatchId: { not: null } },
-          { inventoryItemId: { not: null } },
-          { projectId: { not: null } },
-        ],
+        inventoryItemId: { not: null },
       },
     })
     .catch(() => []);
@@ -46,28 +36,7 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
   const invItemIds = Array.from(
     new Set(boardItems.map((b) => b.inventoryItemId).filter((id): id is string => Boolean(id)))
   );
-  const [harvestBatches, salesRows, stockBalances, invItemsMeta] = await Promise.all([
-    tx.harvestInventoryBatch.findMany({
-      select: {
-        id: true,
-        projectId: true,
-        subProjectId: true,
-        harvestName: true,
-        productGrade: true,
-        harvestedBundles: true,
-        shrinkageBundles: true,
-      },
-    }),
-    tx.saleTransaction.findMany({
-      select: {
-        id: true,
-        projectId: true,
-        subProjectId: true,
-        harvestName: true,
-        productGrade: true,
-        bundlesCount: true,
-      },
-    }),
+  const [stockBalances, invItemsMeta] = await Promise.all([
     tx.stockBalance.findMany({
       select: {
         itemId: true,
@@ -80,50 +49,19 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
     }),
     invItemIds.length > 0
       ? tx.inventoryItem.findMany({
-        where: { id: { in: invItemIds } },
-        select: {
-          id: true,
-          imageUrl: true,
-          mediaGalleryJson: true,
-          shortVideoUrl: true,
-          videoPosterUrl: true,
-          videoDurationSec: true,
-        },
-      })
+          where: { id: { in: invItemIds } },
+          select: {
+            id: true,
+            imageUrl: true,
+            mediaGalleryJson: true,
+            shortVideoUrl: true,
+            videoPosterUrl: true,
+            videoDurationSec: true,
+          },
+        })
       : Promise.resolve([]),
   ]);
   const invMediaByItem = new Map(invItemsMeta.map((i) => [i.id, i]));
-
-  const harvestRecon = reconcileHarvestInventory(
-    harvestBatches.map((b) => ({
-      id: b.id,
-      projectId: b.projectId,
-      subProjectId: b.subProjectId ?? null,
-      harvest: b.harvestName,
-      grade: b.productGrade,
-      harvestedBundles: Number(b.harvestedBundles || 0),
-      shrinkageBundles: Number(b.shrinkageBundles || 0),
-      notes: "",
-    })),
-    salesRows.map((s) => ({
-      id: s.id,
-      projectId: s.projectId ?? "",
-      subProjectId: s.subProjectId ?? null,
-      harvest: s.harvestName,
-      grade: s.productGrade,
-      bundles: Number(s.bundlesCount || 0),
-      batch: "",
-      customer: "",
-      phone: "",
-      price: 0,
-      total: 0,
-      credit: 0,
-      debit: 0,
-      date: "",
-      voucherNo: "",
-      notes: "",
-    }))
-  );
 
   const inventoryAvailableByItem = new Map<string, number>();
   for (const sb of stockBalances) {
@@ -141,81 +79,49 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
 
   let updatedCount = 0;
   for (const item of boardItems) {
-    let nextRemaining: number | null = null;
-
-    if (item.harvestBatchId) {
-      const targetBatch = harvestBatches.find((b) => b.id === item.harvestBatchId);
-      if (targetBatch) {
-        const matchedRow = harvestRecon.rows.find(
-          (r) =>
-            r.batch.id === targetBatch.id ||
-            (r.batch.projectId === targetBatch.projectId &&
-              normalizeReconciliationText(r.batch.harvest) ===
-              normalizeReconciliationText(targetBatch.harvestName) &&
-              normalizeReconciliationText(r.batch.grade) ===
-              normalizeReconciliationText(targetBatch.productGrade))
-        );
-        if (matchedRow) {
-          nextRemaining = Math.max(0, matchedRow.remainingBundles);
-        }
-      }
-    } else if (item.projectId && item.harvestName) {
-      const matchedRow = harvestRecon.rows.find(
-        (r) =>
-          r.batch.projectId === item.projectId &&
-          normalizeReconciliationText(r.batch.harvest) ===
-          normalizeReconciliationText(item.harvestName) &&
-          normalizeReconciliationText(r.batch.grade) ===
-          normalizeReconciliationText(item.gradeLabel)
-      );
-      if (matchedRow) {
-        nextRemaining = Math.max(0, matchedRow.remainingBundles);
-      }
-    } else if (item.inventoryItemId && inventoryAvailableByItem.has(item.inventoryItemId)) {
-      nextRemaining = Math.max(0, inventoryAvailableByItem.get(item.inventoryItemId) || 0);
+    if (!item.inventoryItemId || !inventoryAvailableByItem.has(item.inventoryItemId)) {
+      continue;
     }
-
-    if (nextRemaining !== null) {
-      const nextStatus = computeBoardAvailabilityFromStock(
-        nextRemaining,
-        Number(item.lowStockThreshold || 5)
-      );
-      const prevRemaining =
-        item.remainingQty !== null && item.remainingQty !== undefined
-          ? Number(item.remainingQty)
-          : null;
-      const linkedMedia = item.inventoryItemId ? invMediaByItem.get(item.inventoryItemId) : undefined;
-      const shouldSyncMedia =
-        linkedMedia !== undefined &&
-        (linkedMedia.imageUrl !== item.imageUrl ||
-          linkedMedia.mediaGalleryJson !== item.mediaGalleryJson ||
-          linkedMedia.shortVideoUrl !== item.shortVideoUrl ||
-          linkedMedia.videoPosterUrl !== item.videoPosterUrl ||
-          linkedMedia.videoDurationSec !== item.videoDurationSec);
-      if (
-        prevRemaining === null ||
-        Math.abs(prevRemaining - nextRemaining) > 0.0001 ||
-        item.availabilityStatus !== nextStatus ||
-        shouldSyncMedia
-      ) {
-        await tx.portalCatalogBoardItem.update({
-          where: { id: item.id },
-          data: {
-            remainingQty: nextRemaining,
-            availabilityStatus: nextStatus,
-            ...(shouldSyncMedia && linkedMedia
-              ? {
-                  imageUrl: linkedMedia.imageUrl ?? null,
-                  mediaGalleryJson: linkedMedia.mediaGalleryJson ?? "[]",
-                  shortVideoUrl: linkedMedia.shortVideoUrl ?? null,
-                  videoPosterUrl: linkedMedia.videoPosterUrl ?? null,
-                  videoDurationSec: linkedMedia.videoDurationSec ?? null,
-                }
-              : {}),
-          },
-        });
-        updatedCount += 1;
-      }
+    const nextRemaining = Math.max(0, inventoryAvailableByItem.get(item.inventoryItemId) || 0);
+    const nextStatus = computeBoardAvailabilityFromStock(
+      nextRemaining,
+      Number(item.lowStockThreshold || 5)
+    );
+    const prevRemaining =
+      item.remainingQty !== null && item.remainingQty !== undefined
+        ? Number(item.remainingQty)
+        : null;
+    const linkedMedia = invMediaByItem.get(item.inventoryItemId);
+    const shouldSyncMedia =
+      linkedMedia !== undefined &&
+      (linkedMedia.imageUrl !== item.imageUrl ||
+        linkedMedia.mediaGalleryJson !== item.mediaGalleryJson ||
+        linkedMedia.shortVideoUrl !== item.shortVideoUrl ||
+        linkedMedia.videoPosterUrl !== item.videoPosterUrl ||
+        linkedMedia.videoDurationSec !== item.videoDurationSec);
+    if (
+      prevRemaining === null ||
+      Math.abs(prevRemaining - nextRemaining) > 0.0001 ||
+      item.availabilityStatus !== nextStatus ||
+      shouldSyncMedia
+    ) {
+      await tx.portalCatalogBoardItem.update({
+        where: { id: item.id },
+        data: {
+          remainingQty: nextRemaining,
+          availabilityStatus: nextStatus,
+          ...(shouldSyncMedia && linkedMedia
+            ? {
+                imageUrl: linkedMedia.imageUrl ?? null,
+                mediaGalleryJson: linkedMedia.mediaGalleryJson ?? "[]",
+                shortVideoUrl: linkedMedia.shortVideoUrl ?? null,
+                videoPosterUrl: linkedMedia.videoPosterUrl ?? null,
+                videoDurationSec: linkedMedia.videoDurationSec ?? null,
+              }
+            : {}),
+        },
+      });
+      updatedCount += 1;
     }
   }
 
@@ -239,8 +145,7 @@ export async function deductPublishedCatalogStockForLinesTx(
       .findUnique({ where: { id: line.catalogBoardItemId } })
       .catch(() => null);
     if (!board) continue;
-    // Skip direct decrement if harvest/inventory reconciliation manages this item dynamically
-    if (board.harvestBatchId || board.inventoryItemId) continue;
+    if (board.inventoryItemId) continue;
     if (board.remainingQty === null || board.remainingQty === undefined) continue;
 
     const nextRemaining = Math.max(0, Number(board.remainingQty) - line.qty);
@@ -258,157 +163,13 @@ export async function deductPublishedCatalogStockForLinesTx(
   }
 }
 
-export async function publishHarvestBatchesToCatalogBoard(params: {
+export async function publishHarvestBatchesToCatalogBoard(_params: {
   batchIds?: string[];
   unitPriceByBatchId?: Record<string, number>;
   publishImmediately?: boolean;
   tenantSlug?: string;
   actor: { userId?: string | null; userDisplay: string; userRole: string };
 }) {
-  const [batches, projects, salesRows] = await Promise.all([
-    prisma.harvestInventoryBatch.findMany({
-      where:
-        params.batchIds && params.batchIds.length > 0
-          ? { id: { in: params.batchIds } }
-          : undefined,
-      orderBy: { createdAt: "desc" },
-    }),
-    prisma.project.findMany({ select: { id: true, nameAr: true } }),
-    prisma.saleTransaction.findMany({
-      select: {
-        id: true,
-        projectId: true,
-        subProjectId: true,
-        harvestName: true,
-        productGrade: true,
-        bundlesCount: true,
-      },
-    }),
-  ]);
-
-  const projectNames = new Map(projects.map((p) => [p.id, p.nameAr]));
-  const recon = reconcileHarvestInventory(
-    batches.map((b) => ({
-      id: b.id,
-      projectId: b.projectId,
-      subProjectId: b.subProjectId ?? null,
-      harvest: b.harvestName,
-      grade: b.productGrade,
-      harvestedBundles: Number(b.harvestedBundles || 0),
-      shrinkageBundles: Number(b.shrinkageBundles || 0),
-      notes: "",
-    })),
-    salesRows.map((s) => ({
-      id: s.id,
-      projectId: s.projectId ?? "",
-      subProjectId: s.subProjectId ?? null,
-      harvest: s.harvestName,
-      grade: s.productGrade,
-      bundles: Number(s.bundlesCount || 0),
-      batch: "",
-      customer: "",
-      phone: "",
-      price: 0,
-      total: 0,
-      credit: 0,
-      debit: 0,
-      date: "",
-      voucherNo: "",
-      notes: "",
-    }))
-  );
-
-  const now = new Date();
-  let createdOrUpdated = 0;
-
-  await prisma.$transaction(async (tx) => {
-    for (let i = 0; i < batches.length; i++) {
-      const b = batches[i];
-      const matched = recon.rows.find(
-        (r) =>
-          r.batch.id === b.id ||
-          (r.batch.projectId === b.projectId &&
-            normalizeReconciliationText(r.batch.harvest) === normalizeReconciliationText(b.harvestName) &&
-            normalizeReconciliationText(r.batch.grade) === normalizeReconciliationText(b.productGrade))
-      );
-      const remainingQty = Math.max(
-        0,
-        matched
-          ? matched.remainingBundles
-          : Math.max(0, Number(b.harvestedBundles) - Number(b.shrinkageBundles))
-      );
-      const netHarvested = Math.max(0, Number(b.harvestedBundles) - Number(b.shrinkageBundles));
-      const availabilityStatus = computeBoardAvailabilityFromStock(remainingQty, 5);
-      const existing = await tx.portalCatalogBoardItem.findFirst({
-        where: { harvestBatchId: b.id },
-      });
-      const projLabel = projectNames.get(b.projectId) || "المشروع";
-      const explicitPrice = params.unitPriceByBatchId?.[b.id];
-
-      if (existing) {
-        await tx.portalCatalogBoardItem.update({
-          where: { id: existing.id },
-          data: {
-            publishedQty: netHarvested,
-            remainingQty,
-            availabilityStatus,
-            ...(explicitPrice !== undefined && explicitPrice >= 0
-              ? { unitPrice: explicitPrice }
-              : {}),
-            ...(params.publishImmediately
-              ? {
-                isPublished: true,
-                publishedAt: now,
-                publishedById: params.actor.userId ?? null,
-                publishedByName: params.actor.userDisplay,
-              }
-              : {}),
-          },
-        });
-      } else {
-        await tx.portalCatalogBoardItem.create({
-          data: {
-            harvestBatchId: b.id,
-            projectId: b.projectId,
-            harvestName: b.harvestName,
-            titleAr: `${b.harvestName} — ${b.productGrade}`,
-            gradeLabel: b.productGrade || "درجة أولى",
-            categoryLabel: projLabel,
-            sectorType: "COMMERCIAL",
-            categoryGroup: "GENERAL_COMMERCIAL",
-            saleMode: "BOTH",
-            unitCode: "CARTON",
-            unitLabel: "وحدة",
-            unitPrice: explicitPrice !== undefined && explicitPrice >= 0 ? explicitPrice : 0,
-            publishedQty: netHarvested,
-            remainingQty,
-            lowStockThreshold: 5,
-            currency: "YER",
-            availabilityStatus,
-            freshnessLabel: `متبقي بالمخزون: ${remainingQty} وحدة`,
-            effectiveDate: now.toISOString().slice(0, 10),
-            displayOrder: i + 1,
-            isPublished: Boolean(params.publishImmediately),
-            publishedAt: params.publishImmediately ? now : null,
-            publishedById: params.actor.userId ?? null,
-            publishedByName: params.actor.userDisplay,
-            createdById: params.actor.userId ?? null,
-            createdByName: params.actor.userDisplay,
-          },
-        });
-      }
-      createdOrUpdated += 1;
-    }
-
-    await appendAuditLogTx(tx, {
-      userId: params.actor.userId,
-      userDisplay: params.actor.userDisplay,
-      userRole: params.actor.userRole,
-      actionType: "PORTAL_CATALOG_HARVEST_SYNC",
-      entityReference: `HARVEST_SYNC:${createdOrUpdated}`,
-      details: `[tenant:${params.tenantSlug || "default"}] مزامنة ونشر ${createdOrUpdated} دفعة فرز ومخزون مع قائمة الأصناف والأسعار`,
-    });
-  });
-
-  return { syncedCount: createdOrUpdated };
+  void _params;
+  return { syncedCount: 0 };
 }

@@ -13,8 +13,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const type = searchParams.get("type")?.toUpperCase() === "AP" ? "AP" : "AR";
     const asOfDate = searchParams.get("asOfDate") || searchParams.get("toDate") || undefined;
-    const projectId = searchParams.get("projectId") || undefined;
-    const report = await generateAgingReport({ type, asOfDate, projectId });
+    const report = await generateAgingReport({ type, asOfDate });
     return NextResponse.json(report);
   } catch (error) {
     console.error("GET /api/accounting/reports/aging error:", error);
