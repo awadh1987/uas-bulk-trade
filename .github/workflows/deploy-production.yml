@@ -48,6 +48,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Lint (zero warnings)
+        run: npx eslint --max-warnings=0 .
+
       - name: Build production Next.js bundle (Turbopack)
         run: |
           NEXT_TELEMETRY_DISABLED=1 \
@@ -61,27 +64,29 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
-          if [ -n "$VPS_HOST" ] && [ -n "$VPS_USER" ] && [ -n "$VPS_SSH_KEY" ]; then
+          if [ -n "$VPS_HOST" ] && [ -n "$VPS_USER" ] && [ -n "$VPS_SSH_KEY" ] && [ -n "$VPS_KNOWN_HOSTS" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::VPS_HOST, VPS_USER, or VPS_SSH_KEY secret is not set yet; skipping SSH deploy step."
+            echo "::notice::VPS_HOST, VPS_USER, VPS_SSH_KEY, or VPS_KNOWN_HOSTS secret is not set; skipping SSH deploy step."
           fi
 
-      - name: Configure SSH deploy key
+      - name: Configure SSH deploy key & pinned known_hosts
         if: steps.secrets_check.outputs.configured == 'true'
         env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
 
-      - name: Sync repository files & .next bundle to VPS
+      - name: Sync repository files & staged .next bundle to VPS
         if: steps.secrets_check.outputs.configured == 'true'
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -94,6 +99,8 @@ jobs:
             --exclude='.git/' \
             --exclude='.github/' \
             --exclude='.next/' \
+            --exclude='.next_staging/' \
+            --exclude='.next_prev/' \
             --exclude='node_modules/' \
             --exclude='.env*' \
             --exclude='backups/' \
@@ -103,16 +110,17 @@ jobs:
             --exclude='data/' \
             --exclude='tmp/' \
             --exclude='.ci-hashes/' \
+            --exclude='COMPREHENSIVE-SYSTEM-AUDIT/' \
             --exclude='*.db' \
             --exclude='*.sqlite*' \
             ./ "${VPS_USER}@${VPS_HOST}:/var/www/trading-ye/"
 
-          # 2. Sync built .next bundle (excluding .next/cache) atomically
+          # 2. Upload built .next bundle into a staged directory (never overwrite live .next/ in-place)
           rsync -az --delete \
             -e "ssh ${SSH_OPTS}" \
             --exclude='cache/' \
             --exclude='trace' \
-            .next/ "${VPS_USER}@${VPS_HOST}:/var/www/trading-ye/.next/"
+            .next/ "${VPS_USER}@${VPS_HOST}:/var/www/trading-ye/.next_staging/"
 
       - name: Execute remote restart & health checks
         if: steps.secrets_check.outputs.configured == 'true'

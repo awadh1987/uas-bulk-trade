@@ -7,6 +7,10 @@ import {
 } from "@/lib/idempotencyClient";
 import * as XLSX from "xlsx";
 import {
+  safeReadWorkbookInBrowser,
+  sanitizeClientSpreadsheetMatrix,
+} from "@/lib/security/safeXlsxClient";
+import {
   AlertTriangle,
   Boxes,
   Check,
@@ -285,19 +289,21 @@ async function parseImportFileInBrowser(file: File): Promise<{
   rawRows: Array<Record<string, unknown>>;
   fileFormat: "XLSX" | "CSV";
 }> {
-  const buf = new Uint8Array(await file.arrayBuffer());
   const lower = file.name.trim().toLowerCase();
+  if (lower.endsWith(".xlsm")) {
+    throw new Error("ملفات Excel المحتوية على وحدات ماكرو (.xlsm) غير مسموح بها / Macro-enabled .xlsm files are not allowed");
+  }
+  const buf = new Uint8Array(await file.arrayBuffer());
   const isBinaryExcel =
     !(lower.endsWith(".csv") || lower.endsWith(".tsv") || lower.endsWith(".txt")) &&
     ((buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04) ||
       (buf.length >= 4 && buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0) ||
       lower.endsWith(".xlsx") ||
-      lower.endsWith(".xls") ||
-      lower.endsWith(".xlsm"));
+      lower.endsWith(".xls"));
 
   let wb: XLSX.WorkBook;
   if (isBinaryExcel) {
-    wb = XLSX.read(buf, { type: "array" });
+    wb = safeReadWorkbookInBrowser(buf, { maxRows: 20_000 });
   } else {
     let text = "";
     if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
@@ -314,7 +320,7 @@ async function parseImportFileInBrowser(file: File): Promise<{
         }
       }
     }
-    wb = XLSX.read(text.replace(/^\uFEFF/, ""), { type: "string", raw: true });
+    wb = safeReadWorkbookInBrowser(text.replace(/^\uFEFF/, ""), { maxRows: 20_000, raw: true });
   }
 
   const firstSheet = wb.SheetNames[0];
@@ -322,11 +328,13 @@ async function parseImportFileInBrowser(file: File): Promise<{
     return { rawRows: [], fileFormat: isBinaryExcel ? "XLSX" : "CSV" };
   }
   const sheet = wb.Sheets[firstSheet];
-  const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-    header: 1,
-    defval: "",
-    raw: true,
-  });
+  const matrix = sanitizeClientSpreadsheetMatrix(
+    XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      defval: "",
+      raw: true,
+    })
+  );
 
   // Locate header row (first non-empty row with >=2 filled cells in top 15 rows)
   let headerRowIdx = 0;

@@ -11,6 +11,7 @@ COPY . .
 RUN npx prisma generate
 ENV UAS_BUILD_TARGET=cloud
 ENV NEXT_PUBLIC_UAS_BUILD_TARGET=cloud
+ENV UAS_STANDALONE=1
 RUN npm run build
 
 FROM base AS runner

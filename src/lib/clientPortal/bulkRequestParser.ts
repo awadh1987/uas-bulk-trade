@@ -1,4 +1,8 @@
 import * as XLSX from "xlsx";
+import {
+  safeReadWorkbookInBrowser,
+  sanitizeClientSpreadsheetMatrix,
+} from "@/lib/security/safeXlsxClient";
 import { computeSaleTotals } from "@/lib/formulas";
 import type { ClientCatalogBoardItemView } from "@/lib/clientPortal/portalTypes";
 import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
@@ -435,17 +439,23 @@ export function parseBulkOrderFileBuffer(
     return parseBulkOrderText(decoded, options);
   }
 
-  const wb = XLSX.read(data, { type: data instanceof Uint8Array ? "array" : "buffer" });
+  if (lower.endsWith(".xlsm")) {
+    throw new Error("ملفات Excel المحتوية على وحدات ماكرو (.xlsm) غير مسموح بها / Macro-enabled .xlsm files are not allowed");
+  }
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  const wb = safeReadWorkbookInBrowser(bytes, { maxRows: 20_000 });
   const firstSheetName = wb.SheetNames[0];
   if (!firstSheetName) {
     return parseBulkOrderMatrix([], options);
   }
   const sheet = wb.Sheets[firstSheetName];
-  const rawMatrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-    header: 1,
-    defval: "",
-    raw: false,
-  });
+  const rawMatrix = sanitizeClientSpreadsheetMatrix(
+    XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      defval: "",
+      raw: false,
+    })
+  );
   const stringMatrix = rawMatrix.map((row) =>
     Array.isArray(row) ? row.map((cell) => String(cell ?? "").trim()) : []
   );

@@ -31,10 +31,62 @@ const execFileAsync = promisify(execFile);
 
 const UASBAK_ENC_PREFIX = Buffer.from("UASBAK_ENC_V1:", "utf8");
 
+function resolveBackupEncryptionKeyInfo(): {
+  key: Buffer | null;
+  source: string | null;
+} {
+  const candidates: Array<{ name: string; raw: string; domainSeparated: boolean }> = [
+    { name: "UAS_BACKUP_ENCRYPTION_KEY", raw: (process.env.UAS_BACKUP_ENCRYPTION_KEY || "").trim(), domainSeparated: false },
+    { name: "UAS_BACKUP_PASSPHRASE", raw: (process.env.UAS_BACKUP_PASSPHRASE || "").trim(), domainSeparated: true },
+    { name: "UAS_MASTER_KEY", raw: (process.env.UAS_MASTER_KEY || "").trim(), domainSeparated: true },
+    { name: "TENANT_DB_ENCRYPTION_KEY", raw: (process.env.TENANT_DB_ENCRYPTION_KEY || "").trim(), domainSeparated: true },
+  ];
+  for (const c of candidates) {
+    if (c.raw.length >= 16) {
+      const material = c.domainSeparated ? `UAS_BACKUP_ENC_V1|${c.name}|${c.raw}` : c.raw;
+      return {
+        key: crypto.createHash("sha256").update(material, "utf8").digest(),
+        source: c.name,
+      };
+    }
+  }
+  return { key: null, source: null };
+}
+
+export function getBackupEncryptionAndOffsiteStatus(): {
+  encryptionConfigured: boolean;
+  encryptionSource: string | null;
+  offsiteHookConfigured: boolean;
+  allowUnencryptedOverride: boolean;
+} {
+  const info = resolveBackupEncryptionKeyInfo();
+  const offsiteHookConfigured = Boolean(
+    (process.env.UAS_BACKUP_OFFSITE_HOOK || "").trim() ||
+    (process.env.UAS_BACKUP_S3_BUCKET || "").trim()
+  );
+  return {
+    encryptionConfigured: info.key !== null,
+    encryptionSource: info.source,
+    offsiteHookConfigured,
+    allowUnencryptedOverride: process.env.ALLOW_UNENCRYPTED_BACKUPS === "1",
+  };
+}
+
 export function encryptBackupPayloadIfConfigured(plain: Buffer): Buffer {
-  const rawKey = (process.env.UAS_BACKUP_ENCRYPTION_KEY || "").trim();
-  if (rawKey.length < 16) return plain;
-  const key = crypto.createHash("sha256").update(rawKey, "utf8").digest();
+  const { key } = resolveBackupEncryptionKeyInfo();
+  if (!key) {
+    const isProdCloud =
+      process.env.NODE_ENV === "production" && process.env.UAS_BUILD_TARGET === "cloud";
+    if (isProdCloud && process.env.ALLOW_UNENCRYPTED_BACKUPS !== "1") {
+      throw new Error(
+        "BACKUP_ENCRYPTION_KEY_MISSING: Production cloud backups require UAS_BACKUP_ENCRYPTION_KEY, UAS_BACKUP_PASSPHRASE, UAS_MASTER_KEY, or TENANT_DB_ENCRYPTION_KEY (>= 16 chars). Set ALLOW_UNENCRYPTED_BACKUPS=1 only to explicitly override."
+      );
+    }
+    console.warn(
+      "[BackupService] WARNING: No backup encryption key configured; writing unencrypted backup payload."
+    );
+    return plain;
+  }
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
@@ -49,11 +101,12 @@ export function decryptBackupPayloadIfEncrypted(input: Buffer): Buffer {
   ) {
     return input;
   }
-  const rawKey = (process.env.UAS_BACKUP_ENCRYPTION_KEY || "").trim();
-  if (rawKey.length < 16) {
-    throw new Error("BACKUP_DECRYPTION_KEY_MISSING: Encrypted .uasbak requires UAS_BACKUP_ENCRYPTION_KEY.");
+  const { key } = resolveBackupEncryptionKeyInfo();
+  if (!key) {
+    throw new Error(
+      "BACKUP_DECRYPTION_KEY_MISSING: Encrypted .uasbak requires UAS_BACKUP_ENCRYPTION_KEY (or matching UAS_BACKUP_PASSPHRASE / UAS_MASTER_KEY / TENANT_DB_ENCRYPTION_KEY)."
+    );
   }
-  const key = crypto.createHash("sha256").update(rawKey, "utf8").digest();
   const offset = UASBAK_ENC_PREFIX.length;
   const iv = input.subarray(offset, offset + 12);
   const tag = input.subarray(offset + 12, offset + 28);

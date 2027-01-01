@@ -30,6 +30,21 @@ if [ -f prisma/schema.prisma ]; then
   fi
 fi
 
+SWAPPED_FROM_STAGING=0
+if [ -d "${APP_DIR}/.next_staging" ]; then
+  echo "[deploy-from-ci] Swapping staged .next_staging bundle into live .next atomically..."
+  rm -rf "${APP_DIR}/.next_prev"
+  if [ -d "${APP_DIR}/.next" ]; then
+    # Preserve Next.js incremental cache if present
+    if [ -d "${APP_DIR}/.next/cache" ] && [ ! -d "${APP_DIR}/.next_staging/cache" ]; then
+      cp -a "${APP_DIR}/.next/cache" "${APP_DIR}/.next_staging/cache"
+    fi
+    mv "${APP_DIR}/.next" "${APP_DIR}/.next_prev"
+  fi
+  mv "${APP_DIR}/.next_staging" "${APP_DIR}/.next"
+  SWAPPED_FROM_STAGING=1
+fi
+
 echo "[deploy-from-ci] Restoring strict ownership & secret file permissions..."
 chown -R trading-ye:trading-ye "${APP_DIR}"
 chmod 600 "${APP_DIR}/.env.production" 2>/dev/null || true
@@ -43,6 +58,14 @@ SERVICE_STATE="$(systemctl is-active trading-ye.service || true)"
 echo "[deploy-from-ci] trading-ye.service state: ${SERVICE_STATE}"
 if [ "${SERVICE_STATE}" != "active" ]; then
   echo "[deploy-from-ci] ERROR: trading-ye.service is not active!"
+  if [ "${SWAPPED_FROM_STAGING}" = "1" ] && [ -d "${APP_DIR}/.next_prev" ]; then
+    echo "[deploy-from-ci] Rolling back to .next_prev..."
+    rm -rf "${APP_DIR}/.next_failed"
+    mv "${APP_DIR}/.next" "${APP_DIR}/.next_failed"
+    mv "${APP_DIR}/.next_prev" "${APP_DIR}/.next"
+    chown -R trading-ye:trading-ye "${APP_DIR}/.next"
+    systemctl restart trading-ye.service || true
+  fi
   exit 1
 fi
 

@@ -31,7 +31,15 @@ async function main() {
   const { recordFatalScheduledBackupFailure, runScheduledBackupsAndMonitoring } = await import(
     "../src/lib/backupMonitoringService"
   );
+  const { getBackupEncryptionAndOffsiteStatus } = await import("../src/lib/backupService");
   const { resetTenantClientsForTests } = await import("../src/lib/tenant");
+
+  const securityStatus = getBackupEncryptionAndOffsiteStatus();
+  if (!securityStatus.offsiteHookConfigured) {
+    console.warn(
+      "[run-scheduled-backups] NOTICE: No off-site backup hook configured (UAS_BACKUP_OFFSITE_HOOK / UAS_BACKUP_S3_BUCKET). Backups remain local to this host."
+    );
+  }
 
   try {
     const summary = await runScheduledBackupsAndMonitoring();
@@ -42,6 +50,9 @@ async function main() {
           ok: summary.ok,
           ranAt: summary.ranAt,
           status: summary.status,
+          encryptionConfigured: securityStatus.encryptionConfigured,
+          encryptionSource: securityStatus.encryptionSource,
+          offsiteHookConfigured: securityStatus.offsiteHookConfigured,
           tenantsProcessed: summary.tenantsProcessed,
           succeededCount: summary.succeededCount,
           failedCount: summary.failedCount,

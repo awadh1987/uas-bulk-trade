@@ -25,10 +25,30 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: "postgresql://${POSTGRES_USER:-trading_ye_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-trading_ye_prod}?schema=public"
+      NODE_ENV: production
+      UAS_BUILD_TARGET: cloud
+      NEXT_PUBLIC_UAS_BUILD_TARGET: cloud
+      UAS_ROOT_DOMAIN: ${UAS_ROOT_DOMAIN:-trading-ye.online}
+      NEXT_PUBLIC_APP_DOMAIN: ${NEXT_PUBLIC_APP_DOMAIN:-trading-ye.online}
       NEXT_PUBLIC_APP_NAME: "Trading-YE"
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-trading_ye_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-trading_ye_prod}?schema=public"
+      UAS_SESSION_SECRET: ${UAS_SESSION_SECRET:?UAS_SESSION_SECRET must be set (>= 16 chars)}
+      UAS_CLIENT_PORTAL_SECRET: ${UAS_CLIENT_PORTAL_SECRET:?UAS_CLIENT_PORTAL_SECRET must be set (>= 16 chars)}
+      UAS_WEBHOOK_SECRET: ${UAS_WEBHOOK_SECRET:?UAS_WEBHOOK_SECRET must be set (>= 16 chars)}
+      TRADING_YE_GATE_TOKEN: ${TRADING_YE_GATE_TOKEN:?TRADING_YE_GATE_TOKEN must be set (>= 16 chars)}
+      TENANT_DB_ENCRYPTION_KEY: ${TENANT_DB_ENCRYPTION_KEY:?TENANT_DB_ENCRYPTION_KEY must be set (>= 32 chars)}
+      UAS_BACKUP_ENCRYPTION_KEY: ${UAS_BACKUP_ENCRYPTION_KEY:?UAS_BACKUP_ENCRYPTION_KEY must be set (>= 16 chars)}
+      UAS_DATA_DIR: /app/data
+      UAS_BACKUPS_DIR: /app/backups
+    volumes:
+      - uas_app_data:/app/data
+      - uas_uploads_data:/app/public/uploads
+      - uas_backups_data:/app/backups
     ports:
       - "127.0.0.1:3010:3010"
 
 volumes:
   uas_pg_data:
+  uas_app_data:
+  uas_uploads_data:
+  uas_backups_data:
