@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -43,16 +44,39 @@ async function main() {
 
   try {
     const summary = await runScheduledBackupsAndMonitoring();
+    let offsiteHookResult = null;
+    const hookPath = (process.env.UAS_BACKUP_OFFSITE_HOOK || "").trim();
+    if (summary.ok && hookPath) {
+      try {
+        const resolvedHook = path.resolve(hookPath);
+        if (fs.existsSync(resolvedHook)) {
+          const out = execFileSync(resolvedHook, [], {
+            env: process.env,
+            encoding: "utf8",
+            timeout: 300_000,
+            stdio: ["ignore", "pipe", "pipe"],
+          }).trim();
+          offsiteHookResult = { ok: true, status: out.slice(0, 300) || "OK" };
+        } else {
+          offsiteHookResult = { ok: false, status: "HOOK_SCRIPT_NOT_FOUND" };
+        }
+      } catch (hookErr) {
+        const msg = hookErr instanceof Error ? hookErr.message : String(hookErr);
+        console.error("[run-scheduled-backups] Off-site hook failed:", msg);
+        offsiteHookResult = { ok: false, status: msg.slice(0, 300) };
+      }
+    }
     console.log(
       JSON.stringify(
         {
           event: "UAS_SCHEDULED_BACKUP_RUN",
-          ok: summary.ok,
+          ok: summary.ok && (!offsiteHookResult || offsiteHookResult.ok),
           ranAt: summary.ranAt,
           status: summary.status,
           encryptionConfigured: securityStatus.encryptionConfigured,
           encryptionSource: securityStatus.encryptionSource,
           offsiteHookConfigured: securityStatus.offsiteHookConfigured,
+          offsiteHookResult,
           tenantsProcessed: summary.tenantsProcessed,
           succeededCount: summary.succeededCount,
           failedCount: summary.failedCount,

@@ -1408,8 +1408,13 @@ export async function saveBackupEnvelopeToTenantDir(
   const tenantDir = getTenantBackupsDirectory(tenantId ?? getActiveTenantId());
   const fullPath = path.join(/*turbopackIgnore: true*/ tenantDir, safeName);
   const tmpPath = `${fullPath}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(envelope, null, 2), "utf8");
+  fs.writeFileSync(tmpPath, JSON.stringify(envelope, null, 2), { encoding: "utf8", mode: 0o600 });
   fs.renameSync(tmpPath, fullPath);
+  try {
+    fs.chmodSync(fullPath, 0o600);
+  } catch {
+    // Non-fatal on filesystems without POSIX chmod
+  }
   return fullPath;
 }
 
