@@ -467,9 +467,6 @@ export function LandingPage({
     (sum, t) => sum + (Number(t.publishedItemCount) || 0),
     0
   );
-  const activeTenantUrl =
-    tenantPortalInfo?.tenantUrl ||
-    (activeTenantSlug ? `https://${activeTenantSlug}.${displayRootDomain}` : null);
   const welcomeNotice = isAr
     ? tenantPortalInfo?.welcomeNoticeAr || effectiveProfile?.welcomeNoticeAr || ""
     : tenantPortalInfo?.welcomeNoticeEn || effectiveProfile?.welcomeNoticeEn || "";
@@ -603,11 +600,6 @@ export function LandingPage({
   const canonicalTenantBrand = isTenantBranded
     ? resolveTenantBrand(effectiveProfile, activeTenantSlug)
     : null;
-  const cleanTenantHost = activeTenantUrl
-    ? activeTenantUrl.replace(/^https?:\/\//i, "").replace(/\/.*$/, "")
-    : activeTenantSlug
-      ? `${activeTenantSlug}.${displayRootDomain}`
-      : "";
   const isHostSubdomainNow =
     isHydrated &&
     typeof window !== "undefined" &&
@@ -693,24 +685,6 @@ export function LandingPage({
             </div>
           );
         })}
-      {isTenantBranded && (
-        <div
-          data-testid="tenant-identity-top-strip"
-          className="px-4 py-2 text-center text-[11px] font-bold text-white flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1"
-          style={{ backgroundColor: activePrimaryColor || "#059669" }}
-        >
-          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-          <span className="font-black">{legalName}</span>
-          {cleanTenantHost && (
-            <span className="font-mono px-2 py-0.5 rounded bg-black/20" dir="ltr">
-              {cleanTenantHost}
-            </span>
-          )}
-          <span className="opacity-95">
-            {isAr ? "متجر وبوابة عملاء معتمدة" : "Verified Store & Client Portal"}
-          </span>
-        </div>
-      )}
       {/* Top Corporate Navigation Bar */}
       <header className="card-surface glass-nav sticky top-0 z-30 border-b border-emerald-500/20 dark:border-emerald-400/20 px-3 sm:px-8 py-3 shadow-sm backdrop-blur-xl backdrop-saturate-150 bg-white/75 dark:bg-emerald-950/45 ring-1 ring-inset ring-white/25 dark:ring-white/10 overflow-x-clip">
         <div className="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 lg:gap-4 min-w-0">
