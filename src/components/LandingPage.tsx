@@ -941,12 +941,7 @@ export function LandingPage({
                       className="flex-1 sm:flex-none justify-center px-5 py-3 rounded-2xl border border-emerald-500/40 bg-white/85 dark:bg-slate-900/75 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition inline-flex items-center gap-2 whitespace-nowrap"
                     >
                       <Users className="w-4 h-4 shrink-0" />
-                      <span>
-                        {(isAr
-                          ? profile?.ctaPrimaryTextAr?.trim()
-                          : profile?.ctaPrimaryTextEn?.trim()) ||
-                          (isAr ? "بوابة العملاء" : "Client Portal")}
-                      </span>
+                      <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
                     </button>
                   ) : (
                     <Link
@@ -955,12 +950,7 @@ export function LandingPage({
                       className="flex-1 sm:flex-none justify-center px-5 py-3 rounded-2xl border border-emerald-500/40 bg-white/85 dark:bg-slate-900/75 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition inline-flex items-center gap-2 whitespace-nowrap"
                     >
                       <Users className="w-4 h-4 shrink-0" />
-                      <span>
-                        {(isAr
-                          ? profile?.ctaPrimaryTextAr?.trim()
-                          : profile?.ctaPrimaryTextEn?.trim()) ||
-                          (isAr ? "بوابة العملاء" : "Client Portal")}
-                      </span>
+                      <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
                     </Link>
                   )}
                 </>
