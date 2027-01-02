@@ -33,7 +33,7 @@ import { MotionModeToggle, SlideIn, Tilt3DCard } from "@/components/SlideMotion"
 import { buildTenantAccentVars } from "@/lib/themeEngine";
 import { getApiBaseUrl, resetStaleTenantStateOnApexWeb } from "@/lib/apiClient";
 import { resolveBrandDisplayName, resolveEffectiveTagline } from "@/lib/branding";
-import { resolveTenantBrand } from "@/lib/tenant/tenantBrandResolver";
+import { isPlatformSaasCopy, resolveTenantBrand } from "@/lib/tenant/tenantBrandResolver";
 import {
   COMMERCIAL_ROOT_NAME_AR,
   COMMERCIAL_ROOT_NAME_EN,
@@ -152,6 +152,7 @@ export function LandingPage({
   lang,
   theme = "emerald",
   initialTenantSlug = null,
+  onOpenLogin,
   onOpenClientPortal,
   onToggleLang,
   onChangeTheme,
@@ -599,6 +600,53 @@ export function LandingPage({
         })();
 
   const totalSalesFallback = state.sales.reduce((s, x) => s + Number(x.total || 0), 0);
+  const canonicalTenantBrand = isTenantBranded
+    ? resolveTenantBrand(effectiveProfile, activeTenantSlug)
+    : null;
+  const cleanTenantHost = activeTenantUrl
+    ? activeTenantUrl.replace(/^https?:\/\//i, "").replace(/\/.*$/, "")
+    : activeTenantSlug
+      ? `${activeTenantSlug}.${displayRootDomain}`
+      : "";
+  const isHostSubdomainNow =
+    isHydrated &&
+    typeof window !== "undefined" &&
+    Boolean(extractSubdomainSlugFromHost(window.location.host));
+  const tenantSlugQueryParam =
+    !isHostSubdomainNow && activeTenantSlug && activeTenantSlug !== "default"
+      ? `slug=${encodeURIComponent(activeTenantSlug)}`
+      : "";
+  const tenantKioskHref = tenantSlugQueryParam
+    ? `/portal/kiosk?${tenantSlugQueryParam}`
+    : "/portal/kiosk";
+  const isInternalAdminEmail = (email?: string | null) =>
+    Boolean(email && /^admin@/i.test(email.trim()));
+  const customerFacingSupportEmail =
+    isTenantBranded && isInternalAdminEmail(supportEmail) ? "" : supportEmail;
+  const tenantHeroTitle = isTenantStoreMode
+    ? (() => {
+        const rawCustomTitle = (
+          isAr ? effectiveProfile?.heroTitleAr : effectiveProfile?.heroTitleEn
+        )?.trim();
+        if (rawCustomTitle && !isPlatformSaasCopy(rawCustomTitle)) {
+          return rawCustomTitle;
+        }
+        return isAr
+          ? `أهلاً بك في ${legalName}`
+          : `Welcome to ${legalName}`;
+      })()
+    : null;
+  const tenantHeroSubtitle = isTenantStoreMode
+    ? canonicalTenantBrand
+      ? isAr
+        ? canonicalTenantBrand.hasCustomTagline
+          ? canonicalTenantBrand.taglineAr
+          : `${canonicalTenantBrand.taglineAr} — تصفح الأصناف والأسعار المنشورة، وأرسل طلبك مباشرة عبر متجرنا الإلكتروني أو بوابة العملاء.`
+        : canonicalTenantBrand.hasCustomTagline
+          ? canonicalTenantBrand.taglineEn
+          : `${canonicalTenantBrand.taglineEn} — Browse published products & prices, and order directly via our storefront or client portal.`
+      : tagline
+    : null;
 
   return (
     <div
@@ -647,25 +695,20 @@ export function LandingPage({
         })}
       {isTenantBranded && (
         <div
-          className="px-4 py-2 text-center text-[11px] font-bold text-white flex flex-wrap items-center justify-center gap-2"
+          data-testid="tenant-identity-top-strip"
+          className="px-4 py-2 text-center text-[11px] font-bold text-white flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1"
           style={{ backgroundColor: activePrimaryColor || "#059669" }}
         >
           <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-          <span>
-            {isAr
-              ? `مساحة عمل معزولة خاصة بالمنشأة: ${legalName}`
-              : `Dedicated Tenant Workspace: ${legalName}`}
-          </span>
-          {activeTenantUrl && (
+          <span className="font-black">{legalName}</span>
+          {cleanTenantHost && (
             <span className="font-mono px-2 py-0.5 rounded bg-black/20" dir="ltr">
-              {activeTenantUrl}
+              {cleanTenantHost}
             </span>
           )}
-          {supportEmail && (
-            <span className="font-mono opacity-90" dir="ltr">
-              • {supportEmail}
-            </span>
-          )}
+          <span className="opacity-95">
+            {isAr ? "متجر وبوابة عملاء معتمدة" : "Verified Store & Client Portal"}
+          </span>
         </div>
       )}
       {/* Top Corporate Navigation Bar */}
@@ -673,12 +716,33 @@ export function LandingPage({
         <div className="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 lg:gap-4 min-w-0">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 w-full lg:w-auto overflow-hidden">
             <div className="shrink-0">
-              <DualLogoBadge
-                profile={effectiveProfile}
-                logoText={state.settings.logoText}
-                size="md"
-                onDark={theme === "dark"}
-              />
+              {isTenantBranded && canonicalTenantBrand ? (
+                canonicalTenantBrand.hasCustomLogo ? (
+                  <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 dark:border-slate-700 overflow-hidden shadow-sm shrink-0">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={canonicalTenantBrand.logoUrl}
+                      alt={legalName}
+                      className="w-full h-full object-contain p-0.5"
+                    />
+                  </div>
+                ) : (
+                  <div
+                    className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-black text-sm shadow-sm shrink-0"
+                    style={{ backgroundColor: activePrimaryColor || "#059669" }}
+                    aria-label={legalName}
+                  >
+                    {canonicalTenantBrand.brandShortMark}
+                  </div>
+                )
+              ) : (
+                <DualLogoBadge
+                  profile={effectiveProfile}
+                  logoText={state.settings.logoText}
+                  size="md"
+                  onDark={theme === "dark"}
+                />
+              )}
             </div>
             <div className="min-w-0 flex-1 overflow-hidden">
               <h1
@@ -714,8 +778,8 @@ export function LandingPage({
             </div>
           </div>
 
-          {/* Top Actions: Language Switcher + Marketplace + Sign In Button (Official App Downloads live at bottom above footer) */}
-          <div className="flex flex-nowrap sm:flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end overflow-x-auto sm:overflow-visible pb-0.5 sm:pb-0 shrink-0 max-w-full">
+          {/* Top Actions: Language Switcher + Marketplace + Discreet Staff Gate */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 w-full lg:w-auto lg:justify-end max-w-full">
             {onChangeTheme && (
               <div className="shrink-0">
                 <ThemeSwitcherControl
@@ -737,7 +801,7 @@ export function LandingPage({
               <span>
                 {isTenantStoreMode
                   ? isAr
-                    ? "السوق التجاري"
+                    ? "متجرنا الإلكتروني"
                     : "Storefront"
                   : isAr
                     ? "السوق التجاري"
@@ -768,6 +832,44 @@ export function LandingPage({
               <Globe2 className="w-3.5 h-3.5 shrink-0" />
               <span>{isAr ? "English" : "العربية"}</span>
             </button>
+
+            {isTenantBranded && (
+              <details className="relative shrink-0" data-testid="landing-nav-staff-gate">
+                <summary className="list-none cursor-pointer whitespace-nowrap px-2.5 sm:px-3 py-2 rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-slate-100/70 dark:bg-slate-800/60 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition">
+                  {isAr ? "بوابة الموظفين والإدارة" : "Staff & Admin"}
+                </summary>
+                <div className="absolute end-0 mt-2 w-52 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1.5 z-40 space-y-1 text-xs font-bold">
+                  {onOpenLogin ? (
+                    <button
+                      type="button"
+                      onClick={onOpenLogin}
+                      data-testid="staff-gate-erp-login"
+                      className="w-full text-start px-3 py-2 rounded-xl hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-slate-700 dark:text-slate-200 flex items-center gap-2 transition"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>{isAr ? "دخول النظام المحاسبي" : "ERP Staff Login"}</span>
+                    </button>
+                  ) : (
+                    <Link
+                      href="/admin"
+                      data-testid="staff-gate-erp-login"
+                      className="w-full px-3 py-2 rounded-xl hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-slate-700 dark:text-slate-200 flex items-center gap-2 transition"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>{isAr ? "دخول النظام المحاسبي" : "ERP Staff Login"}</span>
+                    </Link>
+                  )}
+                  <Link
+                    href={tenantKioskHref}
+                    data-testid="staff-gate-kiosk-link"
+                    className="w-full px-3 py-2 rounded-xl hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-slate-700 dark:text-slate-200 flex items-center gap-2 transition"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <span>{isAr ? "بوابة الحضور" : "In-Person Gate"}</span>
+                  </Link>
+                </div>
+              </details>
+            )}
           </div>
         </div>
       </header>
@@ -778,14 +880,21 @@ export function LandingPage({
           <div className={`${effectiveProfile?.showPublicVerify !== false ? "lg:col-span-7" : "lg:col-span-12 max-w-4xl"} space-y-6`}>
             <SlideIn direction="drop-bounce" immediate delayMs={40} durationMs={580}>
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full accent-badge text-xs font-black">
-                <ShieldCheck className="w-4 h-4" />
-                <span>{heroBadgeText}</span>
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>
+                  {isTenantStoreMode
+                    ? isAr
+                      ? `${legalName} • متجر وبوابة عملاء معتمدة`
+                      : `${legalName} • Verified Store & Client Portal`
+                    : heroBadgeText}
+                </span>
               </div>
             </SlideIn>
 
             <SlideIn direction="curtain-up" immediate delayMs={120} durationMs={680}>
               <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black leading-tight tracking-tight">
-                {cmsHero?.title ||
+                {tenantHeroTitle ||
+                  cmsHero?.title ||
                   (isAr
                     ? effectiveProfile?.heroTitleAr || "المنصة المتكاملة لتجارة الجملة والتجزئة وإدارة المستودعات وبوابات العملاء"
                     : effectiveProfile?.heroTitleEn || "Unified Platform for Wholesale & Partial Goods Trading, Warehouses & Client Portals")}
@@ -794,17 +903,13 @@ export function LandingPage({
 
             <SlideIn direction="blur-rise" immediate delayMs={200} durationMs={660}>
               <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-                {cmsHero?.subtitle ||
-                  (isTenantStoreMode
-                    ? (() => {
-                        const tb = resolveTenantBrand(effectiveProfile, activeTenantSlug);
-                        return isAr ? tb.descriptionAr : tb.descriptionEn;
-                      })()
-                    : isAr
-                      ? effectiveProfile?.heroSubtitleAr ||
-                        "كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات ورحلات التوصيل، بوابة عملاء ذاتية لطلبات الشراء وكشوف الحساب، ومحاسبة قيد مزدوج لحظية."
-                      : effectiveProfile?.heroSubtitleEn ||
-                        "Multi-unit bulk & partial catalog, multi-warehouse & branch fulfillment, dispatch & POD tracking, self-service client portals, and real-time double-entry accounting.")}
+                {tenantHeroSubtitle ||
+                  cmsHero?.subtitle ||
+                  (isAr
+                    ? effectiveProfile?.heroSubtitleAr ||
+                      "كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات ورحلات التوصيل، بوابة عملاء ذاتية لطلبات الشراء وكشوف الحساب، ومحاسبة قيد مزدوج لحظية."
+                    : effectiveProfile?.heroSubtitleEn ||
+                      "Multi-unit bulk & partial catalog, multi-warehouse & branch fulfillment, dispatch & POD tracking, self-service client portals, and real-time double-entry accounting.")}
               </p>
             </SlideIn>
 
@@ -823,17 +928,17 @@ export function LandingPage({
                   <a
                     href={marketplaceUrl}
                     data-testid="hero-tenant-storefront-cta"
-                    className="px-5 py-3 rounded-2xl accent-bg text-xs sm:text-sm font-black shadow-md hover:opacity-95 transition inline-flex items-center gap-2"
+                    className="flex-1 sm:flex-none justify-center px-5 py-3 rounded-2xl accent-bg text-xs sm:text-sm font-black shadow-md hover:opacity-95 transition inline-flex items-center gap-2 whitespace-nowrap"
                   >
                     <ShoppingBag className="w-4 h-4 shrink-0" />
-                    <span>{isAr ? "متجرنا الإلكتروني" : "My Storefront"}</span>
+                    <span>{isAr ? "تصفح متجرنا الإلكتروني" : "Browse Our Storefront"}</span>
                   </a>
                   {onOpenClientPortal ? (
                     <button
                       type="button"
                       onClick={() => onOpenClientPortal("login", "new_request")}
                       data-testid="hero-tenant-portal-cta"
-                      className="px-5 py-3 rounded-2xl border border-emerald-500/40 bg-white/85 dark:bg-slate-900/75 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition inline-flex items-center gap-2"
+                      className="flex-1 sm:flex-none justify-center px-5 py-3 rounded-2xl border border-emerald-500/40 bg-white/85 dark:bg-slate-900/75 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition inline-flex items-center gap-2 whitespace-nowrap"
                     >
                       <Users className="w-4 h-4 shrink-0" />
                       <span>
@@ -847,7 +952,7 @@ export function LandingPage({
                     <Link
                       href="/client/portal/"
                       data-testid="hero-tenant-portal-cta"
-                      className="px-5 py-3 rounded-2xl border border-emerald-500/40 bg-white/85 dark:bg-slate-900/75 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition inline-flex items-center gap-2"
+                      className="flex-1 sm:flex-none justify-center px-5 py-3 rounded-2xl border border-emerald-500/40 bg-white/85 dark:bg-slate-900/75 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition inline-flex items-center gap-2 whitespace-nowrap"
                     >
                       <Users className="w-4 h-4 shrink-0" />
                       <span>
@@ -858,14 +963,6 @@ export function LandingPage({
                       </span>
                     </Link>
                   )}
-                  <Link
-                    href="/portal/kiosk"
-                    data-testid="hero-tenant-kiosk-cta"
-                    className="px-5 py-3 rounded-2xl border border-indigo-500/40 bg-indigo-50/80 dark:bg-indigo-950/35 text-indigo-800 dark:text-indigo-200 text-xs sm:text-sm font-extrabold hover:bg-indigo-100 dark:hover:bg-indigo-950/60 transition inline-flex items-center gap-2"
-                  >
-                    <Sparkles className="w-4 h-4 shrink-0" />
-                    <span>{isAr ? "بوابة الحضور" : "In-Person Gate"}</span>
-                  </Link>
                 </>
               ) : (
                 <>
@@ -1791,12 +1888,43 @@ export function LandingPage({
         </nav>
         <p>
           {footerCopyright ||
-            (isWhiteLabel
+            (isWhiteLabel || isTenantBranded
               ? `© ${footerYear} ${legalName}`
               : `${legalName} — Unified Accounting System (UAS Enterprise ERP)`)}
           {effectiveFooterLocation ? ` • ${effectiveFooterLocation}` : ""}
-          {supportEmail ? ` • ${supportEmail}` : ""}
+          {customerFacingSupportEmail ? ` • ${customerFacingSupportEmail}` : ""}
         </p>
+        {isTenantBranded && (
+          <div
+            data-testid="landing-footer-staff-gate"
+            className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 pt-1 text-[11px] font-bold text-slate-400"
+          >
+            <span>{isAr ? "بوابة الموظفين والإدارة:" : "Staff & Admin:"}</span>
+            {onOpenLogin ? (
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className="hover:text-emerald-600 dark:hover:text-emerald-400 hover:underline transition"
+              >
+                {isAr ? "دخول النظام المحاسبي" : "ERP Staff Login"}
+              </button>
+            ) : (
+              <Link
+                href="/admin"
+                className="hover:text-emerald-600 dark:hover:text-emerald-400 hover:underline transition"
+              >
+                {isAr ? "دخول النظام المحاسبي" : "ERP Staff Login"}
+              </Link>
+            )}
+            <span aria-hidden="true">•</span>
+            <Link
+              href={tenantKioskHref}
+              className="hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline transition"
+            >
+              {isAr ? "بوابة الحضور" : "In-Person Gate"}
+            </Link>
+          </div>
+        )}
         <p className="text-[11px] text-slate-400">
           {[
             profile?.commercialReg

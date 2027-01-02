@@ -215,7 +215,7 @@ export function MarketplacePageClient({
       dir={isAr ? "rtl" : "ltr"}
       style={storeAccentStyle}
       data-testid={isLockedStore ? "branded-tenant-storefront" : "central-marketplace-hub"}
-      className="min-h-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-x-clip"
+      className="min-h-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-x-clip pb-20 sm:pb-0"
     >
       {/* Subtle Top Switcher back to Central Hub (hidden when whiteLabelEnabled) */}
       {showHubSwitcher && (
@@ -312,16 +312,16 @@ export function MarketplacePageClient({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0 max-w-full">
             {storeWhatsAppHref && (
               <a
                 href={storeWhatsAppHref}
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="storefront-header-whatsapp-btn"
-                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#25D366] hover:bg-[#1fb858] text-slate-950 text-[11px] font-black flex items-center gap-1.5 shadow-sm transition"
+                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#25D366] hover:bg-[#1fb858] text-slate-950 text-[11px] font-black flex items-center gap-1.5 shadow-sm transition whitespace-nowrap"
               >
-                <MessageCircle className="w-3.5 h-3.5" />
+                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">{isAr ? "واتساب" : "WhatsApp"}</span>
               </a>
             )}
@@ -339,20 +339,20 @@ export function MarketplacePageClient({
             <button
               type="button"
               onClick={handleToggleLang}
-              className="px-2.5 sm:px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] text-[11px] font-bold flex items-center gap-1.5 hover:border-[var(--accent)] transition"
+              className="px-2.5 sm:px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] text-[11px] font-bold flex items-center gap-1.5 hover:border-[var(--accent)] transition whitespace-nowrap"
             >
-              <Globe2 className="w-3.5 h-3.5" />
+              <Globe2 className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">{isAr ? "English" : "العربية"}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setOpenCartSignal((s) => s + 1)}
-              className="relative px-3 py-1.5 rounded-xl text-white text-[11px] font-black flex items-center gap-1.5 shadow-sm hover:opacity-95 transition accent-bg"
+              className="relative px-3 py-1.5 rounded-xl text-white text-[11px] font-black flex items-center gap-1.5 shadow-sm hover:opacity-95 transition accent-bg whitespace-nowrap"
               style={storefrontBranding ? { backgroundColor: storeBrandColor } : undefined}
               data-testid="marketplace-header-cart-btn"
             >
-              <ShoppingCart className="w-3.5 h-3.5" />
+              <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">{isAr ? "السلة" : "Cart"}</span>
               {cartCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-black/25 text-[10px] font-black">
@@ -364,19 +364,19 @@ export function MarketplacePageClient({
             {!storefrontBranding?.whiteLabelEnabled && (
               <a
                 href={homeUrl}
-                className="hidden md:inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] text-[11px] font-extrabold hover:border-[var(--accent)] transition"
+                className="hidden md:inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] text-[11px] font-extrabold hover:border-[var(--accent)] transition whitespace-nowrap"
               >
-                <Store className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <Store className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                 <span>
                   {storefrontBranding
                     ? isAr
-                      ? "بوابة التاجر"
-                      : "Portal"
+                      ? "الرئيسية"
+                      : "Home"
                     : isAr
                       ? "منصة التجارة"
                       : "Trading ERP"}
                 </span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
+                <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
               </a>
             )}
           </div>

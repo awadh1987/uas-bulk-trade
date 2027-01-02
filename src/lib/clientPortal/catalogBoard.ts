@@ -81,7 +81,6 @@ export function sanitizeClientCatalogBoardItem(row: {
   id: string;
   inventoryItemId?: string | null;
   harvestBatchId?: string | null;
-  projectId?: string | null;
   harvestName?: string | null;
   sku?: string | null;
   titleAr: string;
@@ -150,7 +149,6 @@ export function sanitizeClientCatalogBoardItem(row: {
     id: row.id,
     inventoryItemId: row.inventoryItemId ?? null,
     harvestBatchId: row.harvestBatchId ?? null,
-    projectId: row.projectId ?? null,
     harvestName: row.harvestName ?? null,
     sku: row.sku ?? null,
     titleAr: row.titleAr,
@@ -301,7 +299,6 @@ const PUBLIC_BOARD_ITEM_SELECT = {
   id: true,
   inventoryItemId: true,
   harvestBatchId: true,
-  projectId: true,
   harvestName: true,
   sku: true,
   titleAr: true,
@@ -881,7 +878,6 @@ export async function upsertStaffCatalogBoardItem(params: {
   const payload = {
     inventoryItemId: params.inventoryItemId?.trim() || null,
     harvestBatchId: params.harvestBatchId?.trim() || null,
-    projectId: params.projectId?.trim() || null,
     harvestName: params.harvestName?.trim() || null,
     sku: params.sku?.trim() || null,
     titleAr,

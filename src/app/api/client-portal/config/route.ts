@@ -10,6 +10,8 @@ import { listPublishedClientCatalogBoardPage } from "@/lib/clientPortal/catalogB
 import { isApprovedWholesaleClient } from "@/lib/clientPortal/portalService";
 import { getTenantFormConfig } from "@/lib/clientPortal/portalConfig";
 import { resolveEffectiveBrandInfo } from "@/lib/branding";
+import { getTenantMetadata } from "@/lib/tenant";
+import { resolveTenantBrand } from "@/lib/tenant/tenantBrandResolver";
 import { resolveDefaultTradingSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 
 export const dynamic = "force-dynamic";
@@ -83,7 +85,16 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         : rawFormConfig;
 
     const isApprovedWholesale = authRes.ok && isApprovedWholesaleClient(authRes.account);
-    const brand = resolveEffectiveBrandInfo(profile, scope.tenantSlug === "default" ? null : scope.tenantSlug);
+    const tenantSlugForBrand = scope.tenantSlug === "default" ? null : scope.tenantSlug;
+    const tenantMeta = scope.tenantId ? getTenantMetadata(scope.tenantId) : null;
+    const brand = resolveEffectiveBrandInfo(profile, tenantSlugForBrand);
+    const canonicalBrand = resolveTenantBrand(profile, tenantSlugForBrand, tenantMeta);
+    const isTenantHost = canonicalBrand.isTenantHost;
+    const effectiveLogoUrl = isTenantHost ? canonicalBrand.logoUrl : brand.effectiveLogoUrl;
+    const effectiveLogoDarkUrl =
+      isTenantHost && !canonicalBrand.hasCustomLogo
+        ? canonicalBrand.logoUrl
+        : brand.effectiveLogoDarkUrl;
     const filteredBoardItems = publishedBoard.items;
     const filteredCatalogItems =
       sectorMeta.sector === "COMMERCIAL"
@@ -97,25 +108,36 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       tenantSlug: scope.tenantSlug,
       pricingTier: isApprovedWholesale ? "WHOLESALE" : "RETAIL",
       activeSector: sectorMeta.sector,
-      tenantNameAr: brand.whiteLabelEnabled ? brand.brandDisplayNameAr : profile?.legalNameAr || "النظام المحاسبي الموحد",
-      tenantNameEn: brand.whiteLabelEnabled ? brand.brandDisplayNameEn : profile?.legalNameEn || "Unified Accounting System",
-      brandColor: brand.primaryColor || profile?.brandColor || "#059669",
-      effectiveLogoUrl: brand.effectiveLogoUrl,
+      tenantNameAr: isTenantHost
+        ? canonicalBrand.nameAr
+        : brand.whiteLabelEnabled
+          ? brand.brandDisplayNameAr
+          : profile?.legalNameAr || "النظام المحاسبي الموحد",
+      tenantNameEn: isTenantHost
+        ? canonicalBrand.nameEn
+        : brand.whiteLabelEnabled
+          ? brand.brandDisplayNameEn
+          : profile?.legalNameEn || "Unified Accounting System",
+      taglineAr: canonicalBrand.taglineAr,
+      taglineEn: canonicalBrand.taglineEn,
+      brandColor: canonicalBrand.primaryColor || brand.primaryColor || profile?.brandColor || "#059669",
+      effectiveLogoUrl,
+      hasCustomLogo: canonicalBrand.hasCustomLogo,
       contactPhone: profile?.contactPhone || "",
       contactAddress: profile?.contactAddress || "",
       whiteLabelBranding: {
         whiteLabelEnabled: brand.whiteLabelEnabled,
-        brandDisplayNameAr: brand.brandDisplayNameAr,
-        brandDisplayNameEn: brand.brandDisplayNameEn,
-        brandShortMark: brand.brandShortMark,
-        primaryColor: brand.primaryColor,
-        accentColor: brand.accentColor,
+        brandDisplayNameAr: isTenantHost ? canonicalBrand.nameAr : brand.brandDisplayNameAr,
+        brandDisplayNameEn: isTenantHost ? canonicalBrand.nameEn : brand.brandDisplayNameEn,
+        brandShortMark: isTenantHost ? canonicalBrand.brandShortMark : brand.brandShortMark,
+        primaryColor: canonicalBrand.primaryColor || brand.primaryColor,
+        accentColor: canonicalBrand.accentColor || brand.accentColor,
         surfaceThemeDefault: brand.surfaceThemeDefault,
         logoLightUrl: profile?.logoLightUrl ?? null,
         logoDarkUrl: profile?.logoDarkUrl ?? null,
-        effectiveLogoLightUrl: brand.effectiveLogoLightUrl,
-        effectiveLogoDarkUrl: brand.effectiveLogoDarkUrl,
-        effectiveFaviconUrl: brand.effectiveFaviconUrl,
+        effectiveLogoLightUrl: effectiveLogoUrl,
+        effectiveLogoDarkUrl,
+        effectiveFaviconUrl: isTenantHost ? canonicalBrand.faviconUrl : brand.effectiveFaviconUrl,
         loginBannerUrl: profile?.loginBannerUrl ?? null,
         loginHeadlineAr: profile?.loginHeadlineAr ?? null,
         loginHeadlineEn: profile?.loginHeadlineEn ?? null,

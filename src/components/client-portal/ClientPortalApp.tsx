@@ -528,7 +528,7 @@ export function ClientPortalApp({
   const [isSubdomainHost, setIsSubdomainHost] = useState(false);
   const [footerYear, setFooterYear] = useState(2026);
   const [loadingConfig, setLoadingConfig] = useState(true);
-  const [tenantNameAr, setTenantNameAr] = useState("بوابة العملاء");
+  const [tenantNameAr, setTenantNameAr] = useState("");
   const [tenantSlug, setTenantSlug] = useState("default");
   const [brandColor, setBrandColor] = useState("#059669");
   const [portalTheme, setPortalTheme] = useState<ThemeName>("emerald");
@@ -951,9 +951,63 @@ export function ClientPortalApp({
         if (Array.isArray(data.items)) {
           setCatalogItems(data.items);
         }
+      } else {
+        // Resilient fallback to host-scoped public branding if portal config is transiently unavailable
+        const brandRes = await fetch(apiUrl("/api/public/tenant-branding"), { cache: "no-store" }).catch(() => null);
+        if (brandRes?.ok) {
+          const brandData = (await brandRes.json()) as {
+            tenantSlug?: string | null;
+            branding?: {
+              brandDisplayNameAr?: string;
+              brandDisplayNameEn?: string;
+              brandShortMark?: string;
+              primaryColor?: string;
+              accentColor?: string;
+              effectiveLogoUrl?: string;
+              effectiveLogoLightUrl?: string;
+              effectiveLogoDarkUrl?: string;
+              effectiveFaviconUrl?: string;
+              whiteLabelEnabled?: boolean;
+              surfaceThemeDefault?: string | null;
+              tabTitleEn?: string;
+            };
+          };
+          const b = brandData.branding;
+          if (brandData.tenantSlug) setTenantSlug(brandData.tenantSlug);
+          if (b?.brandDisplayNameAr) setTenantNameAr(b.brandDisplayNameAr);
+          if (b?.primaryColor) setBrandColor(b.primaryColor);
+          if (b?.effectiveLogoLightUrl || b?.effectiveLogoUrl) {
+            setLogoUrl(b.effectiveLogoLightUrl || b.effectiveLogoUrl || "");
+          }
+          if (b) {
+            setWhiteLabelBranding((prev) => ({
+              ...(prev || {}),
+              ...b,
+            }));
+          }
+        }
       }
     } catch {
-      // keep fallback
+      const brandRes = await fetch(apiUrl("/api/public/tenant-branding"), { cache: "no-store" }).catch(() => null);
+      if (brandRes?.ok) {
+        const brandData = (await brandRes.json()) as {
+          tenantSlug?: string | null;
+          branding?: {
+            brandDisplayNameAr?: string;
+            brandDisplayNameEn?: string;
+            brandShortMark?: string;
+            primaryColor?: string;
+            effectiveLogoUrl?: string;
+            effectiveLogoLightUrl?: string;
+          };
+        };
+        if (brandData.tenantSlug) setTenantSlug(brandData.tenantSlug);
+        if (brandData.branding?.brandDisplayNameAr) setTenantNameAr(brandData.branding.brandDisplayNameAr);
+        if (brandData.branding?.primaryColor) setBrandColor(brandData.branding.primaryColor);
+        if (brandData.branding?.effectiveLogoLightUrl || brandData.branding?.effectiveLogoUrl) {
+          setLogoUrl(brandData.branding.effectiveLogoLightUrl || brandData.branding.effectiveLogoUrl || "");
+        }
+      }
     } finally {
       setLoadingConfig(false);
     }
@@ -1515,9 +1569,27 @@ export function ClientPortalApp({
     [requestsList, billsList, boardItems, catalogItems, formConfig]
   );
 
+  const displayTenantName = useMemo(() => {
+    const clean = tenantNameAr.trim();
+    if (clean && clean !== "بوابة العملاء") return clean;
+    const wlName = whiteLabelBranding?.brandDisplayNameAr?.trim();
+    if (wlName && wlName !== "بوابة العملاء") return wlName;
+    if (tenantSlug && tenantSlug !== "default") return tenantSlug;
+    return "بوابة العملاء";
+  }, [tenantNameAr, tenantSlug, whiteLabelBranding?.brandDisplayNameAr]);
+
+  const tenantInitials = useMemo(() => {
+    const explicit = whiteLabelBranding?.brandShortMark?.trim();
+    if (explicit && explicit.toUpperCase() !== "UAS") return explicit.slice(0, 3);
+    const cleaned = displayTenantName
+      .replace(/^(وكالة|شركة|مؤسسة|متجر|تموينات|محلات)\s+/u, "")
+      .trim();
+    return (cleaned || displayTenantName || "م").slice(0, 1);
+  }, [displayTenantName, whiteLabelBranding?.brandShortMark]);
+
   const portalLetterhead = useMemo(
     () => ({
-      companyNameAr: tenantNameAr,
+      companyNameAr: displayTenantName,
       companyNameEn: whiteLabelBranding?.brandDisplayNameEn || tenantSlug.toUpperCase(),
       logoUrl: whiteLabelBranding?.effectiveLogoLightUrl || logoUrl,
       phone: contactPhone,
@@ -1530,7 +1602,7 @@ export function ClientPortalApp({
       documentFooterNoteAr: whiteLabelBranding?.documentFooterNoteAr || undefined,
       documentFooterNoteEn: whiteLabelBranding?.documentFooterNoteEn || undefined,
     }),
-    [tenantNameAr, tenantSlug, logoUrl, contactPhone, brandColor, whiteLabelBranding]
+    [displayTenantName, tenantSlug, logoUrl, contactPhone, brandColor, whiteLabelBranding]
   );
 
   const portalExportActor = useMemo(() => {
@@ -2530,7 +2602,7 @@ export function ClientPortalApp({
   }
 
   return (
-    <div dir="rtl" className="min-h-screen overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-8">
+    <div dir="rtl" className="min-h-screen overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-24 sm:pb-8">
       {/* Branded Portal Header */}
       <header
         className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur px-4 py-3 shadow-sm"
@@ -2541,17 +2613,22 @@ export function ClientPortalApp({
               const isDarkSurface =
                 portalTheme === "dark" ||
                 (portalTheme === "system" && hydrated && systemPrefersDark);
-              const headerLogo =
+              const rawLogo =
                 (isDarkSurface
                   ? whiteLabelBranding?.effectiveLogoDarkUrl
                   : whiteLabelBranding?.effectiveLogoLightUrl) || logoUrl;
+              const isGenericPlatformLogo =
+                tenantSlug !== "default" &&
+                typeof rawLogo === "string" &&
+                rawLogo.trim().toLowerCase().split("?")[0] === "/uas-logo.png";
+              const headerLogo = isGenericPlatformLogo ? "" : rawLogo;
               if (headerLogo) {
                 return (
                   <>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={headerLogo}
-                      alt={tenantNameAr}
+                      alt={displayTenantName}
                       className="w-10 h-10 rounded-xl object-contain bg-white border border-slate-200 p-0.5 shrink-0"
                     />
                   </>
@@ -2559,13 +2636,12 @@ export function ClientPortalApp({
               }
               return (
                 <div
-                  className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-black shrink-0"
+                  className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-black shrink-0 shadow-xs"
                   style={{ backgroundColor: brandColor }}
+                  aria-label={displayTenantName}
                 >
-                  {whiteLabelBranding?.whiteLabelEnabled ? (
-                    <span className="text-xs font-black">
-                      {whiteLabelBranding.brandShortMark || "CO"}
-                    </span>
+                  {tenantSlug !== "default" || whiteLabelBranding?.whiteLabelEnabled ? (
+                    <span className="text-sm font-black">{tenantInitials}</span>
                   ) : (
                     <Package className="w-5 h-5" />
                   )}
@@ -2573,7 +2649,9 @@ export function ClientPortalApp({
               );
             })()}
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-black truncate">{tenantNameAr}</h1>
+              <h1 className="text-sm sm:text-base font-black truncate" data-testid="portal-header-tenant-name">
+                {displayTenantName}
+              </h1>
               <div className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 <span>
@@ -2651,10 +2729,11 @@ export function ClientPortalApp({
                     ? `/?slug=${encodeURIComponent(tenantSlug)}`
                     : "/"
                 }
-                className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1"
+                data-testid="portal-header-home-link"
+                className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
               >
                 <ArrowRight className="w-3.5 h-3.5" />
-                <span>صفحة المنشأة</span>
+                <span>الرئيسية</span>
               </Link>
             )}
           </div>
@@ -2781,7 +2860,7 @@ export function ClientPortalApp({
               <div className="space-y-4">
                 <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-bold text-emerald-900 dark:text-emerald-200">
-                    يمكنك استعراض قائمة الأصناف والأسعار المنشورة من {tenantNameAr}، ثم تسجيل الدخول لإرسال طلب الشراء مباشرة.
+                    يمكنك استعراض قائمة الأصناف والأسعار المنشورة من {displayTenantName}، ثم تسجيل الدخول لإرسال طلب الشراء مباشرة.
                   </span>
                   <button
                     type="button"
@@ -3278,9 +3357,10 @@ export function ClientPortalApp({
               <Clock className="w-6 h-6" />
             </div>
             <h2 className="text-base font-black">حسابك قيد المراجعة والاعتماد</h2>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              مرحباً <strong>{account.fullName}</strong>، تم استلام طلب التسجيل برقم الجوال{" "}
-              <bdi dir="ltr" className="font-mono font-bold">{account.phone}</bdi>. ستتمكن من تقديم الطلبات ومتابعة الفواتير وكشف الحساب فور اعتماد إدارة <strong>{tenantNameAr}</strong>.
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed" data-testid="portal-pending-approval-message">
+              مرحباً <strong>{account.fullName}</strong>، تم استلام طلب التسجيل لدى{" "}
+              <strong>{displayTenantName}</strong> برقم الجوال{" "}
+              <bdi dir="ltr" className="font-mono font-bold">{account.phone}</bdi>. ستتمكن من تقديم الطلبات ومتابعة الفواتير وكشف الحساب فور اعتماد إدارة <strong>{displayTenantName}</strong>.
             </p>
             <button
               type="button"
@@ -3330,7 +3410,11 @@ export function ClientPortalApp({
                     alt={account.tradeName || account.fullName}
                   />
                   <div>
-                    <div className="text-xs text-slate-500">مرحباً بك في بوابة العملاء</div>
+                    <div className="text-xs text-slate-500">
+                      {displayTenantName !== "بوابة العملاء"
+                        ? `مرحباً بك في بوابة عملاء ${displayTenantName}`
+                        : "مرحباً بك في بوابة العملاء"}
+                    </div>
                     <div className="text-base font-black flex items-center gap-2 flex-wrap">
                       <span>{account.tradeName || account.fullName}</span>
                       <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-extrabold">
@@ -5752,7 +5836,7 @@ export function ClientPortalApp({
           className="max-w-5xl mx-auto mt-8 px-4 pt-4 border-t border-slate-200 dark:border-slate-800 text-center text-[11px] text-slate-500 dark:text-slate-400"
         >
           {whiteLabelBranding?.footerCopyrightAr ||
-            `© ${footerYear} ${tenantNameAr}`}
+            `© ${footerYear} ${displayTenantName}`}
         </footer>
       )}
     </div>
